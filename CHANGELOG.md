@@ -28,6 +28,23 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
   parecido al vídeo de referencia.
 - Paredes cerradas (sección Gravedad): el líquido no sale de la imagen y se acumula en los bordes.
 - Calidad «Ultra»: más resolución de simulación para remolinos más finos.
+- Panel «Nodos» (v0.4), como el editor de nodos de Blender, debajo del visor. Cada proyecto tiene un nodo
+  Fluido, un nodo Salida y un nodo Emisor por cada emisor, ya conectados. Los parámetros van en secciones
+  plegables (Estilo, Gravedad, Movimiento, Superficie, Resplandor; Lugar, Chorro, Color).
+- Nodos para mover parámetros: Oscilador (seno, triángulo, sierra, cuadrada, ruido suave), Aleatorio, Tiempo,
+  Valor, Matemáticas, Mapear rango, Color, Combinar HSV y Mezclar color. Un cable desde su salida mueve cualquier
+  parámetro del fluido o de un emisor.
+- Atajos de Blender en el panel Nodos: Mayús+A (o clic derecho) añadir con buscador, arrastrar un conector para
+  unir, arrastrar desde una entrada para soltar el cable, Ctrl+clic derecho corta cables, G mover, Mayús+D
+  duplicar, X/Supr borrar, M silenciar, H plegar, A / Alt+A seleccionar todo / nada, rueda zoom, botón central
+  mover la vista, Inicio encuadrar.
+- Al arrastrar un cable sobre una sección plegada, se abre sola para poder soltarlo dentro.
+- Lo que mueve un nodo se ve en morado en Propiedades, con el valor de cada momento; el gizmo del visor se
+  mueve con él. Para editarlo a mano, quita el cable.
+- Un emisor sin cable al nodo Fluido no suelta líquido: sale atenuado en el visor y «(sin conectar)» en la lista.
+- Desde el panel Nodos también se añaden, duplican y borran emisores; todo se puede deshacer.
+- El tiempo de la escena (panel Información) empieza en 0 al reiniciar la simulación (R), para que los
+  osciladores vuelvan a empezar igual.
 
 ### Cambiado
 - Los emisores sustituyen a «Fuentes de líquido» (número de fuentes, dirección, ritmo, tamaño, empuje y
@@ -36,6 +53,8 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
   un emisor Punto en el mismo borde y la dirección pasa a ser el ángulo de la gravedad.
 - Formato de proyecto 3 (tinta, resplandor, disparos, paredes). Los proyectos de formato 1 y 2 se abren igual
   que antes.
+- Formato de proyecto 4: guarda los nodos y los cables. Los proyectos de formato 1, 2 y 3 se abren con los
+  nodos básicos ya creados y todo conectado, así que se ven igual que antes.
 
 ## [0.1.0] - 2026-12-02
 

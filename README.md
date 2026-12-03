@@ -49,6 +49,23 @@ Emisores (con el ratón sobre el visor, como en Blender):
 | H / Alt+H | Ocultar / mostrar ocultos |
 | Mayús+Alt+Z | Mostrar u ocultar los gizmos (botón «Overlays») |
 
+Nodos (panel debajo del visor, con el ratón encima, como en Blender):
+
+| Tecla | Acción |
+| --- | --- |
+| Mayús+A o clic derecho | Añadir nodo (con buscador: escribe y pulsa Intro) |
+| Arrastrar un conector | Unir con un cable. Desde una entrada con cable: soltarlo o llevarlo a otra |
+| Ctrl+clic derecho y arrastrar | Cortar cables (cuchillo) |
+| Clic / arrastrar en el fondo | Seleccionar / seleccionar con rectángulo (Mayús: añadir) |
+| G / Mayús+D | Mover / duplicar y mover |
+| X o Supr | Borrar |
+| M / H | Silenciar / plegar |
+| A / Alt+A | Seleccionar todo / nada |
+| Rueda / botón central / Inicio | Zoom / mover la vista / encuadrar todo |
+
+Ejemplo: Mayús+A → «Oscilador», y arrastra su salida «Valor» hasta Fluido › Resplandor › Intensidad: el
+resplandor late. Lo que mueve un nodo sale en morado en Propiedades.
+
 Para empezar rápido con tinta de colores: **Archivo → Nuevo desde ejemplo → Tinta y disparos**
 (estilo Tinta luminosa con resplandor, un emisor de disparos y paredes cerradas).
 

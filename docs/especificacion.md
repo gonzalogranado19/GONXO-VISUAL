@@ -70,6 +70,12 @@ otro nodo (un oscilador mueve un color o un tamaño). La escena se evalúa una v
 | Salida | Salida | Lo que se ve en el visor y lo que se renderiza |
 | Ambilight | Salida | Lee zonas de la imagen y envía el color a los LEDs |
 
+**Estado en la v0.4:** existen Fluido, Emisor, Salida, Oscilador, Aleatorio, Tiempo, Valor, Matemáticas, Mapear
+rango, Color, Combinar HSV y Mezclar color (el resplandor y el material siguen dentro del nodo Fluido). Los nodos
+Fluido y Emisor editan los mismos valores que el panel Propiedades; lo que mueve un cable se ve en morado y no se
+edita a mano. Faltan Imagen/Vídeo, Audio, Máscara, Rampa de color, Mezclar imágenes, Desenfoque, Ambilight,
+grupos (Ctrl+G), ver la salida de un nodo (Ctrl+Mayús+clic) y la tecla I (keyframes, v0.5).
+
 ## Línea de tiempo
 
 Como After Effects: composiciones con duración, fps y resolución. Capas (opacidad, fusión, entrada/salida, ojo,
