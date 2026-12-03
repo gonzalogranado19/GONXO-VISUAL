@@ -48,6 +48,9 @@
     <ClCompile Include="src\core\Project.cpp">
       <Filter>src\core</Filter>
     </ClCompile>
+    <ClCompile Include="src\modules\fluid\EmitterEditor.cpp">
+      <Filter>src\modules\fluid</Filter>
+    </ClCompile>
     <ClCompile Include="src\modules\fluid\FluidSim.cpp">
       <Filter>src\modules\fluid</Filter>
     </ClCompile>
@@ -127,6 +130,9 @@
     </ClInclude>
     <ClInclude Include="src\core\Version.h">
       <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\modules\fluid\EmitterEditor.h">
+      <Filter>src\modules\fluid</Filter>
     </ClInclude>
     <ClInclude Include="src\modules\fluid\FluidSim.h">
       <Filter>src\modules\fluid</Filter>

@@ -3,6 +3,7 @@
 #include "ofMain.h"
 #include "ofxImGui.h"
 #include "core/Project.h"
+#include "modules/fluid/EmitterEditor.h"
 #include "modules/fluid/FluidSim.h"
 
 #include <deque>
@@ -33,12 +34,16 @@ private:
 	void resetSimulation();
 	void setStatus(const std::string& text, bool isError = false);
 	void updateTitle();
+	void markChanged();
+	float outputAspect() const;
 
 	ofxImGui::Gui gui;
 	gv::FluidSim fluid;
 	gv::ProjectData project;
+	gv::EmitterEditor emitters;
 	ofFbo preview;
 	glm::ivec2 viewerSize { 0, 0 };
+	bool showOverlays = true;
 
 	std::string projectPath;
 	bool dirty = false;

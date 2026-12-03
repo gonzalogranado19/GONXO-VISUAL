@@ -182,14 +182,32 @@ void ofApp::drawMenuBar() {
 //--------------------------------------------------------------
 void ofApp::drawViewer() {
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-	const bool open = ImGui::Begin(kViewer);
+	const bool open = ImGui::Begin(kViewer, nullptr, ImGuiWindowFlags_MenuBar);
 	ImGui::PopStyleVar();
 	if (!open) {
 		ImGui::End();
 		return;
 	}
+	const float aspect = outputAspect();
+
+	// Cabecera del visor, como en Blender: menú Añadir y, a la derecha, el interruptor de Overlays.
+	if (ImGui::BeginMenuBar()) {
+		if (ImGui::BeginMenu("Añadir")) {
+			if (emitters.addMenuItems(project.fluid, { 0.5f, 0.5f }, aspect)) markChanged();
+			ImGui::EndMenu();
+		}
+		const char* ov = "Overlays";
+		const float w = ImGui::CalcTextSize(ov).x + ImGui::GetStyle().ItemSpacing.x * 2.0f;
+		ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - w - 8.0f));
+		ImGui::MenuItem(ov, nullptr, &showOverlays);
+		if (ImGui::BeginItemTooltip()) {
+			ImGui::TextUnformatted("Muestra u oculta los emisores dibujados encima de la imagen (Mayús+Alt+Z).");
+			ImGui::EndTooltip();
+		}
+		ImGui::EndMenuBar();
+	}
+
 	const ImVec2 avail = ImGui::GetContentRegionAvail();
-	const float aspect = float(project.outputWidth) / float(project.outputHeight);
 	ImVec2 size = avail;
 	if (size.x / std::max(size.y, 1.0f) > aspect) size.x = size.y * aspect;
 	else size.y = size.x / aspect;
@@ -211,17 +229,23 @@ void ofApp::drawViewer() {
 		viewerSize = want;
 	}
 
-	const ImVec2 cursor = ImGui::GetCursorPos();
-	ImGui::SetCursorPos(ImVec2(cursor.x + (avail.x - size.x) * 0.5f, cursor.y + (avail.y - size.y) * 0.5f));
+	const ImVec2 content = ImGui::GetCursorScreenPos();
+	const ImVec2 imageMin(std::floor(content.x + (avail.x - size.x) * 0.5f), std::floor(content.y + (avail.y - size.y) * 0.5f));
 	const ImTextureID tex = (ImTextureID)(uintptr_t)preview.getTexture().getTextureData().textureID;
-	ImGui::Image(tex, size, ImVec2(0, 1), ImVec2(1, 0));
+	ImDrawList* dl = ImGui::GetWindowDrawList();
+	dl->AddImage(tex, imageMin, ImVec2(imageMin.x + size.x, imageMin.y + size.y), ImVec2(0, 1), ImVec2(1, 0));
+
+	// Emisores: gizmos, clics y atajos (Mayús+A, G, Mayús+D, X, H, Alt+H) con el ratón sobre el visor.
+	const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+	if (emitters.viewer(project.fluid, imageMin, size, hovered, showOverlays)) markChanged();
+	if (hovered && !ImGui::GetIO().WantTextInput && ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiMod_Alt | ImGuiKey_Z)) {
+		showOverlays = !showOverlays;
+	}
 
 	// Datos superpuestos en la esquina, como el visor de Blender.
-	ImDrawList* dl = ImGui::GetWindowDrawList();
-	const ImVec2 wp = ImGui::GetWindowPos();
 	const std::string overlay = ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight)
 		+ "  ·  " + ofToString(int(ofGetFrameRate())) + " fps" + (paused ? "  ·  PAUSA" : "");
-	dl->AddText(ImVec2(wp.x + 10, wp.y + ImGui::GetFrameHeight() + 6), IM_COL32(220, 220, 220, 200), overlay.c_str());
+	dl->AddText(ImVec2(content.x + 10, content.y + 6), IM_COL32(220, 220, 220, 200), overlay.c_str());
 	ImGui::End();
 }
 
@@ -357,6 +381,17 @@ void ofApp::setStatus(const std::string& text, bool isError) {
 	else ofLogNotice("GonxoVisual") << text;
 }
 
+void ofApp::markChanged() {
+	if (!dirty) {
+		dirty = true;
+		updateTitle();
+	}
+}
+
+float ofApp::outputAspect() const {
+	return float(std::max(project.outputWidth, 1)) / float(std::max(project.outputHeight, 1));
+}
+
 void ofApp::updateTitle() {
 	std::string name = projectPath.empty() ? "Sin título" : ofFilePath::getFileName(projectPath);
 	ofSetWindowTitle(std::string(gv::kAppName) + " " + gv::kVersion + " - " + name + (dirty ? " *" : ""));
@@ -379,6 +414,7 @@ void ofApp::applyOutputSize() {
 //--------------------------------------------------------------
 void ofApp::newProject() {
 	project = gv::ProjectData();
+	emitters.reset(project.fluid);
 	projectPath.clear();
 	dirty = false;
 	pendingW = project.outputWidth;
@@ -398,6 +434,7 @@ void ofApp::openProject() {
 		return;
 	}
 	project = loaded;
+	emitters.reset(project.fluid);
 	projectPath = r.getPath();
 	dirty = false;
 	pendingW = project.outputWidth;
