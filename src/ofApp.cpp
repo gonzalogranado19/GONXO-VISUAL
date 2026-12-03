@@ -62,9 +62,10 @@ void ofApp::setup() {
 		setStatus(fluid.lastError(), true);
 	}
 	fluid.reset(project.fluid.seed);
+	clearUndo();
 	lastFrameMs = ofGetElapsedTimeMillis();
 	updateTitle();
-	setStatus("Listo. Espacio: pausa · R: reiniciar · Ctrl+S: guardar");
+	setStatus("Listo. En el visor: Mayús+A añadir emisor · G mover · X borrar · Ctrl+Z deshacer · Espacio pausa");
 }
 
 //--------------------------------------------------------------
@@ -101,6 +102,13 @@ void ofApp::draw() {
 		if (ImGui::Button("Cerrar", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
 		ImGui::EndPopup();
 	}
+
+	// Ctrl+Z / Ctrl+Mayús+Z (o Ctrl+Y) en cualquier panel, salvo mientras se escribe un texto.
+	if (!ImGui::GetIO().WantTextInput) {
+		if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) undo();
+		else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)) redo();
+	}
+	commitUndo();
 	gui.end();
 
 	// El fluido se pinta en la textura del visor antes de dibujar la interfaz.
@@ -158,6 +166,17 @@ void ofApp::drawMenuBar() {
 		if (ImGui::MenuItem("Salir")) ofExit();
 		ImGui::EndMenu();
 	}
+	if (ImGui::BeginMenu("Editar")) {
+		if (ImGui::MenuItem("Deshacer", "Ctrl+Z", false, pendingEdit || !undoStack.empty())) undo();
+		if (ImGui::MenuItem("Rehacer", "Ctrl+Mayús+Z", false, !redoStack.empty())) redo();
+		ImGui::Separator();
+		const bool sel = emitters.hasSelection(project.fluid);
+		if (ImGui::MenuItem("Duplicar emisor", "Mayús+D", false, sel) && emitters.duplicateSelected(project.fluid)) markChanged();
+		if (ImGui::MenuItem("Borrar emisor", "X", false, sel) && emitters.deleteSelected(project.fluid)) markChanged();
+		if (ImGui::MenuItem("Ocultar emisor", "H", false, sel) && emitters.hideSelected(project.fluid)) markChanged();
+		if (ImGui::MenuItem("Mostrar ocultos", "Alt+H") && emitters.revealAll(project.fluid)) markChanged();
+		ImGui::EndMenu();
+	}
 	if (ImGui::BeginMenu("Render")) {
 		if (ImGui::MenuItem("Exportar fotograma PNG")) exportFrame();
 		ImGui::EndMenu();
@@ -167,7 +186,7 @@ void ofApp::drawMenuBar() {
 		if (ImGui::MenuItem("Reiniciar", "R")) resetSimulation();
 		if (ImGui::MenuItem("Nueva variación")) {
 			project.fluid.seed = 1 + uint32_t(ofRandom(9999));
-			dirty = true;
+			markChanged();
 			resetSimulation();
 		}
 		ImGui::EndMenu();
@@ -386,10 +405,74 @@ void ofApp::setStatus(const std::string& text, bool isError) {
 }
 
 void ofApp::markChanged() {
+	pendingEdit = true;
 	if (!dirty) {
 		dirty = true;
 		updateTitle();
 	}
+}
+
+//--------------------------------------------------------------
+void ofApp::commitUndo(bool force) {
+	if (!pendingEdit) return;
+	// Esperar a que termine la edición (arrastre, deslizador, texto, mover con G).
+	if (!force && (ImGui::IsAnyItemActive() || emitters.busy())) return;
+	pendingEdit = false;
+	if (gv::projectToJson(project) == gv::projectToJson(undoBase)) return; // no cambió nada
+	undoStack.push_back(undoBase);
+	while (undoStack.size() > 100) undoStack.pop_front();
+	redoStack.clear();
+	undoBase = project;
+}
+
+void ofApp::undo() {
+	commitUndo(true);
+	if (undoStack.empty()) {
+		setStatus("No hay nada que deshacer");
+		return;
+	}
+	redoStack.push_back(project);
+	const gv::ProjectData state = undoStack.back();
+	undoStack.pop_back();
+	restoreState(state);
+	setStatus("Deshacer");
+}
+
+void ofApp::redo() {
+	commitUndo(true);
+	if (redoStack.empty()) {
+		setStatus("No hay nada que rehacer");
+		return;
+	}
+	undoStack.push_back(project);
+	const gv::ProjectData state = redoStack.back();
+	redoStack.pop_back();
+	restoreState(state);
+	setStatus("Rehacer");
+}
+
+void ofApp::restoreState(const gv::ProjectData& state) {
+	const gv::ProjectData old = project;
+	project = state;
+	undoBase = state;
+	pendingEdit = false;
+	emitters.reset(project.fluid);
+	dirty = true;
+	updateTitle();
+	if (old.outputWidth != state.outputWidth || old.outputHeight != state.outputHeight || old.fluid.quality != state.fluid.quality) {
+		pendingW = project.outputWidth;
+		pendingH = project.outputHeight;
+		applyOutputSize();
+	} else if (old.fluid.seed != state.fluid.seed) {
+		resetSimulation();
+	}
+}
+
+void ofApp::clearUndo() {
+	undoStack.clear();
+	redoStack.clear();
+	undoBase = project;
+	pendingEdit = false;
 }
 
 float ofApp::outputAspect() const {
@@ -424,6 +507,7 @@ void ofApp::newProject() {
 	pendingW = project.outputWidth;
 	pendingH = project.outputHeight;
 	applyOutputSize();
+	clearUndo();
 	updateTitle();
 	setStatus("Proyecto nuevo");
 }
@@ -444,6 +528,7 @@ void ofApp::openProject() {
 	pendingW = project.outputWidth;
 	pendingH = project.outputHeight;
 	applyOutputSize();
+	clearUndo();
 	updateTitle();
 	setStatus("Abierto " + projectPath);
 }

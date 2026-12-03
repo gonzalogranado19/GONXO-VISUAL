@@ -72,7 +72,7 @@ void makeSeedsUnique(std::vector<Emitter>& emitters) {
 
 }
 
-bool saveProject(const std::string& path, const ProjectData& d, std::string& error) {
+ofJson projectToJson(const ProjectData& d) {
 	const FluidParams& f = d.fluid;
 	ofJson emitters = ofJson::array();
 	for (const auto& e : f.emitters) emitters.push_back(emitterToJson(e));
@@ -90,6 +90,11 @@ bool saveProject(const std::string& path, const ProjectData& d, std::string& err
 		{ "mainColor", colorToJson(f.mainColor) }, { "background", colorToJson(f.background) },
 		{ "seed", f.seed }, { "quality", f.quality },
 	};
+	return j;
+}
+
+bool saveProject(const std::string& path, const ProjectData& d, std::string& error) {
+	const ofJson j = projectToJson(d);
 	if (!ofSavePrettyJson(path, j)) {
 		error = "No se pudo escribir " + path;
 		return false;

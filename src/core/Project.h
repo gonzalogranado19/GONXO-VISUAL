@@ -13,6 +13,8 @@ struct ProjectData {
 	int outputHeight = 1080;
 };
 
+// El proyecto como JSON (lo que se guarda en el archivo). También sirve para comparar dos estados.
+ofJson projectToJson(const ProjectData& data);
 bool saveProject(const std::string& path, const ProjectData& data, std::string& error);
 bool loadProject(const std::string& path, ProjectData& data, std::string& error);
 

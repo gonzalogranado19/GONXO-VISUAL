@@ -37,6 +37,14 @@ private:
 	void markChanged();
 	float outputAspect() const;
 
+	// Deshacer / rehacer: pila de estados del proyecto. Se guarda un estado al terminar cada
+	// edición (al soltar el ratón o al pulsar un atajo), no en cada fotograma.
+	void commitUndo(bool force = false);
+	void undo();
+	void redo();
+	void restoreState(const gv::ProjectData& state);
+	void clearUndo();
+
 	ofxImGui::Gui gui;
 	gv::FluidSim fluid;
 	gv::ProjectData project;
@@ -44,6 +52,10 @@ private:
 	ofFbo preview;
 	glm::ivec2 viewerSize { 0, 0 };
 	bool showOverlays = true;
+
+	std::deque<gv::ProjectData> undoStack, redoStack;
+	gv::ProjectData undoBase;   // último estado guardado en la pila
+	bool pendingEdit = false;   // hay cambios desde undoBase
 
 	std::string projectPath;
 	bool dirty = false;
