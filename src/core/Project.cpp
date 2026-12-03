@@ -1,6 +1,9 @@
 #include "Project.h"
 #include "Version.h"
 
+#include <algorithm>
+#include <set>
+
 namespace gv {
 
 namespace {
@@ -14,19 +17,75 @@ ofFloatColor colorFromJson(const ofJson& j, const ofFloatColor& fallback) {
 	return ofFloatColor(j[0].get<float>(), j[1].get<float>(), j[2].get<float>());
 }
 
+ofJson vec2ToJson(const glm::vec2& v) {
+	return ofJson::array({ v.x, v.y });
+}
+
+glm::vec2 vec2FromJson(const ofJson& j, const glm::vec2& fallback) {
+	if (!j.is_array() || j.size() < 2) return fallback;
+	return { j[0].get<float>(), j[1].get<float>() };
+}
+
+ofJson emitterToJson(const Emitter& e) {
+	return {
+		{ "name", e.name }, { "type", e.type }, { "a", vec2ToJson(e.a) }, { "b", vec2ToJson(e.b) },
+		{ "angle", e.angle }, { "spread", e.spread }, { "push", e.push }, { "rate", e.rate },
+		{ "dropSize", e.dropSize }, { "sizeVariation", e.sizeVariation },
+		{ "wanderAmount", e.wanderAmount }, { "wanderSpeed", e.wanderSpeed },
+		{ "color", colorToJson(e.color) }, { "enabled", e.enabled }, { "solo", e.solo }, { "seed", e.seed },
+	};
+}
+
+Emitter emitterFromJson(const ofJson& j) {
+	Emitter e;
+	e.name = j.value("name", e.name);
+	e.type = j.value("type", e.type) == Emitter::Line ? Emitter::Line : Emitter::Point;
+	e.a = vec2FromJson(j.value("a", ofJson()), e.a);
+	e.b = vec2FromJson(j.value("b", ofJson()), e.b);
+	e.angle = j.value("angle", e.angle);
+	e.spread = j.value("spread", e.spread);
+	e.push = j.value("push", e.push);
+	e.rate = j.value("rate", e.rate);
+	e.dropSize = j.value("dropSize", e.dropSize);
+	e.sizeVariation = j.value("sizeVariation", e.sizeVariation);
+	e.wanderAmount = j.value("wanderAmount", e.wanderAmount);
+	e.wanderSpeed = j.value("wanderSpeed", e.wanderSpeed);
+	e.color = colorFromJson(j.value("color", ofJson()), e.color);
+	e.enabled = j.value("enabled", e.enabled);
+	e.solo = j.value("solo", e.solo);
+	e.seed = j.value("seed", e.seed);
+	return e;
+}
+
+// Cada emisor necesita una semilla distinta (es su aleatorio propio).
+void makeSeedsUnique(std::vector<Emitter>& emitters) {
+	std::set<uint32_t> used;
+	uint32_t next = 1;
+	for (const auto& e : emitters) next = std::max(next, e.seed + 1);
+	for (auto& e : emitters) {
+		if (!used.insert(e.seed).second) {
+			e.seed = next++;
+			used.insert(e.seed);
+		}
+	}
+}
+
 }
 
 bool saveProject(const std::string& path, const ProjectData& d, std::string& error) {
 	const FluidParams& f = d.fluid;
+	ofJson emitters = ofJson::array();
+	for (const auto& e : f.emitters) emitters.push_back(emitterToJson(e));
 	ofJson j;
 	j["app"] = kAppName;
 	j["appVersion"] = kVersion;
 	j["format"] = kProjectFormat;
 	j["output"] = { { "width", d.outputWidth }, { "height", d.outputHeight } };
 	j["fluid"] = {
-		{ "palette", f.palette }, { "direction", f.direction },
-		{ "speed", f.speed }, { "gravity", f.gravity }, { "viscosity", f.viscosity }, { "curl", f.curl }, { "fade", f.fade },
-		{ "sources", f.sources }, { "rate", f.rate }, { "dropSize", f.dropSize }, { "push", f.push }, { "wander", f.wander },
+		{ "palette", f.palette },
+		{ "speed", f.speed }, { "viscosity", f.viscosity }, { "curl", f.curl }, { "fade", f.fade },
+		{ "gravityAngle", f.gravityAngle }, { "gravity", f.gravity },
+		{ "emitters", emitters },
 		{ "shine", f.shine }, { "relief", f.relief }, { "edge", f.edge }, { "metal", f.metal }, { "shadow", f.shadow },
 		{ "mainColor", colorToJson(f.mainColor) }, { "background", colorToJson(f.background) },
 		{ "seed", f.seed }, { "quality", f.quality },
@@ -55,39 +114,53 @@ bool loadProject(const std::string& path, ProjectData& d, std::string& error) {
 		error = "El proyecto es de una versión más nueva de GonxoVisual. Actualiza el programa.";
 		return false;
 	}
-	// Aquí irán las conversiones de formatos antiguos (format < kProjectFormat).
 
-	ProjectData out;
-	if (j.contains("output")) {
-		out.outputWidth = j["output"].value("width", out.outputWidth);
-		out.outputHeight = j["output"].value("height", out.outputHeight);
+	try {
+		ProjectData out;
+		if (j.contains("output")) {
+			out.outputWidth = j["output"].value("width", out.outputWidth);
+			out.outputHeight = j["output"].value("height", out.outputHeight);
+		}
+		if (j.contains("fluid")) {
+			const ofJson& s = j["fluid"];
+			FluidParams& f = out.fluid;
+			f.palette = s.value("palette", f.palette);
+			f.speed = s.value("speed", f.speed);
+			f.gravity = s.value("gravity", f.gravity);
+			f.viscosity = s.value("viscosity", f.viscosity);
+			f.curl = s.value("curl", f.curl);
+			f.fade = s.value("fade", f.fade);
+			f.shine = s.value("shine", f.shine);
+			f.relief = s.value("relief", f.relief);
+			f.edge = s.value("edge", f.edge);
+			f.metal = s.value("metal", f.metal);
+			f.shadow = s.value("shadow", f.shadow);
+			f.mainColor = colorFromJson(s.value("mainColor", ofJson()), f.mainColor);
+			f.background = colorFromJson(s.value("background", ofJson()), f.background);
+			f.seed = s.value("seed", f.seed);
+			f.quality = s.value("quality", f.quality);
+
+			if (format < 2) {
+				// Formato 1 (v0.1): fuentes automáticas repartidas por un borde -> emisores tipo Punto.
+				const int direction = s.value("direction", 0);
+				const float aspect = float(std::max(out.outputWidth, 1)) / float(std::max(out.outputHeight, 1));
+				f.gravityAngle = legacyGravityAngle(direction);
+				f.emitters = legacyEmitters(direction, s.value("sources", 3), s.value("rate", 1.2f),
+					s.value("dropSize", 3.5f), s.value("push", 120.0f), s.value("wander", 0.5f), aspect);
+			} else {
+				f.gravityAngle = s.value("gravityAngle", f.gravityAngle);
+				f.emitters.clear();
+				if (s.contains("emitters") && s["emitters"].is_array()) {
+					for (const auto& e : s["emitters"]) f.emitters.push_back(emitterFromJson(e));
+				}
+				makeSeedsUnique(f.emitters);
+			}
+		}
+		d = out;
+	} catch (const std::exception& e) {
+		error = std::string("El proyecto tiene datos que no se entienden: ") + e.what();
+		return false;
 	}
-	if (j.contains("fluid")) {
-		const ofJson& s = j["fluid"];
-		FluidParams& f = out.fluid;
-		f.palette = s.value("palette", f.palette);
-		f.direction = s.value("direction", f.direction);
-		f.speed = s.value("speed", f.speed);
-		f.gravity = s.value("gravity", f.gravity);
-		f.viscosity = s.value("viscosity", f.viscosity);
-		f.curl = s.value("curl", f.curl);
-		f.fade = s.value("fade", f.fade);
-		f.sources = s.value("sources", f.sources);
-		f.rate = s.value("rate", f.rate);
-		f.dropSize = s.value("dropSize", f.dropSize);
-		f.push = s.value("push", f.push);
-		f.wander = s.value("wander", f.wander);
-		f.shine = s.value("shine", f.shine);
-		f.relief = s.value("relief", f.relief);
-		f.edge = s.value("edge", f.edge);
-		f.metal = s.value("metal", f.metal);
-		f.shadow = s.value("shadow", f.shadow);
-		f.mainColor = colorFromJson(s.value("mainColor", ofJson()), f.mainColor);
-		f.background = colorFromJson(s.value("background", ofJson()), f.background);
-		f.seed = s.value("seed", f.seed);
-		f.quality = s.value("quality", f.quality);
-	}
-	d = out;
 	return true;
 }
 

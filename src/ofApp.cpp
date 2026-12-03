@@ -61,7 +61,7 @@ void ofApp::setup() {
 	if (!fluid.setup(project.outputWidth, project.outputHeight, project.fluid.quality)) {
 		setStatus(fluid.lastError(), true);
 	}
-	fluid.reset(project.fluid.seed, project.fluid.sources);
+	fluid.reset(project.fluid.seed);
 	lastFrameMs = ofGetElapsedTimeMillis();
 	updateTitle();
 	setStatus("Listo. Espacio: pausa · R: reiniciar · Ctrl+S: guardar");
@@ -255,35 +255,16 @@ void ofApp::drawProperties() {
 	}
 
 	if (ImGui::CollapsingHeader("Movimiento", ImGuiTreeNodeFlags_DefaultOpen)) {
-		const auto& dirs = gv::fluidDirectionNames();
-		if (ImGui::BeginCombo("Dirección", dirs[f.direction].c_str())) {
-			for (int i = 0; i < int(dirs.size()); ++i) {
-				if (ImGui::Selectable(dirs[i].c_str(), f.direction == i)) {
-					f.direction = i;
-					changed = true;
-					resetSimulation();
-				}
-			}
-			ImGui::EndCombo();
-		}
 		changed |= ImGui::SliderFloat("Velocidad", &f.speed, 0.1f, 2.0f, "%.2f");
-		changed |= ImGui::SliderFloat("Gravedad", &f.gravity, 0.0f, 300.0f, "%.0f");
 		changed |= ImGui::SliderFloat("Viscosidad", &f.viscosity, 0.0f, 3.0f, "%.2f");
 		help("Cuánto frena el líquido. Más alto = más espeso.");
 		changed |= ImGui::SliderFloat("Remolinos", &f.curl, 0.0f, 40.0f, "%.1f");
 		changed |= ImGui::SliderFloat("Desvanecimiento", &f.fade, 0.0f, 1.5f, "%.2f");
 	}
 
-	if (ImGui::CollapsingHeader("Fuentes de líquido", ImGuiTreeNodeFlags_DefaultOpen)) {
-		if (ImGui::SliderInt("Número de fuentes", &f.sources, 1, 8)) {
-			changed = true;
-			fluid.reset(f.seed, f.sources);
-		}
-		changed |= ImGui::SliderFloat("Gotas por segundo", &f.rate, 0.1f, 6.0f, "%.2f");
-		changed |= ImGui::SliderFloat("Tamaño de gota", &f.dropSize, 0.3f, 8.0f, "%.2f");
-		changed |= ImGui::SliderFloat("Empuje inicial", &f.push, 0.0f, 600.0f, "%.0f");
-		changed |= ImGui::SliderFloat("Recorrido", &f.wander, 0.0f, 1.0f, "%.2f");
-		help("Cuánto se desplazan las fuentes a lo largo del borde.");
+	if (ImGui::CollapsingHeader("Gravedad", ImGuiTreeNodeFlags_DefaultOpen)) {
+		changed |= ImGui::SliderFloat("Ángulo", &f.gravityAngle, 0.0f, 360.0f, "%.0f");
+		changed |= ImGui::SliderFloat("Fuerza", &f.gravity, 0.0f, 300.0f, "%.0f");
 	}
 
 	if (ImGui::CollapsingHeader("Superficie")) {
@@ -382,7 +363,7 @@ void ofApp::updateTitle() {
 }
 
 void ofApp::resetSimulation() {
-	fluid.reset(project.fluid.seed, project.fluid.sources);
+	fluid.reset(project.fluid.seed);
 }
 
 void ofApp::applyOutputSize() {

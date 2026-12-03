@@ -11,17 +11,16 @@ ofFloatColor hex(int h) {
 	return ofFloatColor(((h >> 16) & 255) / 255.0f, ((h >> 8) & 255) / 255.0f, (h & 255) / 255.0f);
 }
 
-// Dirección en la que cae el líquido y bordes por los que sale (izq, der, abajo, arriba).
-struct Direction {
-	glm::vec2 d;
-	glm::vec4 exits;
-};
-const Direction kDirections[] = {
-	{ { 0.0f, -1.0f }, { 0, 0, 1, 0 } },   // abajo
-	{ { 0.0f, 1.0f }, { 0, 0, 0, 1 } },    // arriba
-	{ { 1.0f, 0.0f }, { 0, 1, 0, 0 } },    // lado
-	{ { 0.6f, -0.8f }, { 0, 1, 1, 0 } },   // diagonal
-};
+// Vector unitario para un ángulo en grados (0 = derecha, 90 = arriba).
+glm::vec2 angleDir(float deg) {
+	const float r = glm::radians(deg);
+	return { std::cos(r), std::sin(r) };
+}
+
+// Bordes por los que sale el líquido (izq, der, abajo, arriba) según hacia dónde cae.
+glm::vec4 exitsFor(const glm::vec2& g) {
+	return glm::clamp(glm::vec4(-g.x, g.x, -g.y, g.y) * 2.5f - 0.25f, 0.0f, 1.0f);
+}
 
 const char* kVertex = R"(#version 330
 in vec4 position;
@@ -145,6 +144,78 @@ ofFloatColor hsv(float h, float s, float v) {
 	return ofFloatColor(f(5), f(3), f(1));
 }
 
+void rgbToHsv(const ofFloatColor& c, float& h, float& s, float& v) {
+	const float mx = std::max({ c.r, c.g, c.b }), mn = std::min({ c.r, c.g, c.b }), d = mx - mn;
+	v = mx;
+	s = mx > 0.0f ? d / mx : 0.0f;
+	h = 0.0f;
+	if (d <= 0.0f) return;
+	if (mx == c.r) h = std::fmod((c.g - c.b) / d, 6.0f);
+	else if (mx == c.g) h = (c.b - c.r) / d + 2.0f;
+	else h = (c.r - c.g) / d + 4.0f;
+	h /= 6.0f;
+	if (h < 0.0f) h += 1.0f;
+}
+
+}
+
+float legacyGravityAngle(int direction) {
+	static const float k[] = { 270.0f, 90.0f, 0.0f, 306.8699f }; // abajo, arriba, lado, diagonal
+	return k[std::clamp(direction, 0, 3)];
+}
+
+Emitter makeEmitter(int type, glm::vec2 pos, float angle, float aspect, uint32_t seed) {
+	Emitter e;
+	e.type = type == Emitter::Line ? Emitter::Line : Emitter::Point;
+	e.angle = std::fmod(std::fmod(angle, 360.0f) + 360.0f, 360.0f);
+	e.seed = seed;
+	// Cada emisor nuevo con un tono distinto (se nota en los estilos de color por gota).
+	e.color = hsv(float(std::fmod(0.08 + 0.618034 * double(seed % 1000u), 1.0)), 1.0f, 1.0f);
+	pos = glm::clamp(pos, glm::vec2(0.0f), glm::vec2(1.0f));
+	if (e.type == Emitter::Line) {
+		// Línea perpendicular a la dirección, de 0.4 altos de imagen.
+		const glm::vec2 d = angleDir(e.angle);
+		const glm::vec2 perp(-d.y, d.x);
+		const glm::vec2 off(perp.x * 0.2f / std::max(aspect, 0.01f), perp.y * 0.2f);
+		e.a = glm::clamp(pos - off, glm::vec2(0.0f), glm::vec2(1.0f));
+		e.b = glm::clamp(pos + off, glm::vec2(0.0f), glm::vec2(1.0f));
+		e.rate = 4.0f;
+	} else {
+		e.a = pos;
+		e.b = pos;
+	}
+	return e;
+}
+
+std::vector<Emitter> legacyEmitters(int direction, int sources, float rate, float dropSize, float push, float wander, float aspect) {
+	direction = std::clamp(direction, 0, 3);
+	aspect = std::max(aspect, 0.01f);
+	const int n = std::clamp(sources, 1, 64);
+	// Longitud del borde por el que se movían las fuentes, en altos de imagen.
+	const float edge = direction == 2 ? 1.0f : direction == 3 ? 0.75f * aspect : aspect;
+	std::vector<Emitter> out;
+	for (int i = 0; i < n; ++i) {
+		const float u = (i + 0.5f) / n;
+		glm::vec2 pos;
+		switch (direction) {
+		case 0: pos = { u, 0.97f }; break;
+		case 1: pos = { u, 0.03f }; break;
+		case 2: pos = { 0.03f, u }; break;
+		default: pos = { ofClamp(u * 0.75f, 0.02f, 0.75f), 0.97f }; break;
+		}
+		Emitter e = makeEmitter(Emitter::Point, pos, legacyGravityAngle(direction), aspect, uint32_t(i + 1));
+		e.name = "Emisor " + std::to_string(i + 1);
+		e.rate = rate;
+		e.dropSize = dropSize;
+		e.push = push;
+		e.wanderAmount = std::clamp(0.8f * wander / n * edge / kWanderRange, 0.0f, 1.0f);
+		out.push_back(e);
+	}
+	return out;
+}
+
+std::vector<Emitter> defaultEmitters() {
+	return legacyEmitters(0, 3, 1.2f, 3.5f, 120.0f, 0.5f, 16.0f / 9.0f);
 }
 
 const std::vector<FluidPalette>& fluidPalettes() {
@@ -157,11 +228,6 @@ const std::vector<FluidPalette>& fluidPalettes() {
 		{ "Perla", hex(0x8a85a3), hex(0xf1e8ef), hex(0xffffff), hex(0x17151d), 0.55f, 0.35f, 0.35f },
 	};
 	return p;
-}
-
-const std::vector<std::string>& fluidDirectionNames() {
-	static const std::vector<std::string> n = { "Abajo", "Arriba", "Lado", "Diagonal" };
-	return n;
 }
 
 FluidSim::~FluidSim() {
@@ -262,23 +328,12 @@ bool FluidSim::setup(int outW, int outH, int quality) {
 	return true;
 }
 
-void FluidSim::reset(uint32_t seed, int sources) {
-	rng.seed(seed);
+void FluidSim::reset(uint32_t seed) {
+	baseSeed = seed;
 	simTime = 0;
-	std::mt19937 er(seed * 977u + uint32_t(sources));
-	std::uniform_real_distribution<float> u(0.0f, 1.0f);
-	emitters.assign(std::max(sources, 1), Emitter {});
-	for (auto& e : emitters) {
-		e.phase = u(er) * float(TWO_PI);
-		e.timer = u(er);
-		e.hue = u(er);
-	}
+	states.clear();
 	if (!ready) return;
 	for (ofFbo* f : { &vel.a, &vel.b, &pres.a, &pres.b, &divergence, &curlTex, &dye.a, &dye.b }) clear(*f);
-}
-
-float FluidSim::rnd() {
-	return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng);
 }
 
 void FluidSim::pass(ofShader& sh, ofFbo& target, const std::function<void(ofShader&)>& uniforms) {
@@ -315,37 +370,61 @@ void FluidSim::splat(float x, float y, float vx, float vy, const ofFloatColor& c
 }
 
 void FluidSim::emit(float dt, const FluidParams& p) {
-	if (int(emitters.size()) != std::max(p.sources, 1)) reset(p.seed, p.sources);
 	const auto& pal = fluidPalettes()[std::clamp(p.palette, 0, int(fluidPalettes().size()) - 1)];
-	const int dirIndex = std::clamp(p.direction, 0, 3);
-	const glm::vec2 d = kDirections[dirIndex].d;
-	const glm::vec2 perp(-d.y, d.x);
-	const float n = float(emitters.size());
-	for (size_t i = 0; i < emitters.size(); ++i) {
-		Emitter& e = emitters[i];
-		e.timer -= dt * p.rate;
-		if (e.timer > 0) continue;
-		e.timer += 0.5f + rnd();
-		float u = (i + 0.5f) / n + std::sin(simTime * 0.45f + e.phase) * p.wander * 0.8f / n + (rnd() - 0.5f) * 0.03f;
-		float x, y;
-		if (dirIndex == 2) {
-			x = 0.03f;
-			y = ofClamp(u, 0.03f, 0.97f);
-		} else if (dirIndex == 3) {
-			x = ofClamp(u * 0.75f, 0.02f, 0.75f);
-			y = 0.97f;
-		} else {
-			x = ofClamp(u, 0.03f, 0.97f);
-			y = dirIndex == 0 ? 0.97f : 0.03f;
+	// Si algún emisor visible está en «Solo», solo sueltan líquido esos.
+	bool anySolo = false;
+	for (const auto& e : p.emitters) anySolo |= e.enabled && e.solo;
+	for (const auto& e : p.emitters) {
+		if (!e.enabled || (anySolo && !e.solo)) continue;
+		auto it = states.find(e.seed);
+		if (it == states.end()) {
+			EmitterState st;
+			std::seed_seq seq { baseSeed, e.seed };
+			st.rng.seed(seq);
+			st.phase = st.rnd() * float(TWO_PI);
+			st.timer = st.rnd() * 0.3f; // la primera gota sale enseguida
+			it = states.emplace(e.seed, std::move(st)).first;
 		}
-		const float f = p.push * (0.6f + 0.8f * rnd());
-		const float side = (rnd() - 0.5f) * p.push * 0.5f;
-		ofFloatColor col(1, 1, 1);
-		if (pal.sat > 0) col = hsv(std::fmod(e.hue + (rnd() - 0.5f) * 0.12f + 1.0f, 1.0f), pal.sat, 1.0f);
-		const float amount = 1.0f + 0.5f * rnd();
-		const float radius = p.dropSize * (0.6f + 0.8f * rnd()) * 0.0004f;
-		splat(x, y, d.x * f + perp.x * side, d.y * f + perp.y * side, col, amount, radius);
+		EmitterState& st = it->second;
+		st.timer -= dt * std::max(e.rate, 0.0f);
+		for (int guard = 0; st.timer <= 0.0f && guard < 16; ++guard) {
+			st.timer += 0.5f + st.rnd();
+			spawnDrop(e, st, pal);
+		}
+		st.timer = std::max(st.timer, 0.0f);
 	}
+}
+
+void FluidSim::spawnDrop(const Emitter& e, EmitterState& st, const FluidPalette& pal) {
+	const float aspect = float(dyeW) / float(dyeH);
+	const glm::vec2 dir = angleDir(e.angle);
+	const glm::vec2 perp(-dir.y, dir.x);
+	const float wander = glm::clamp(e.wanderAmount, 0.0f, 1.0f);
+	const float t = simTime * e.wanderSpeed + st.phase;
+	glm::vec2 pos;
+	if (e.type == Emitter::Line) {
+		// Gotas repartidas por el segmento; con recorrido se concentran en un punto que va y viene.
+		const float sweep = 0.5f + 0.5f * std::sin(t);
+		pos = glm::mix(e.a, e.b, glm::mix(st.rnd(), sweep, wander));
+	} else {
+		// Punto: se balancea de lado a lado respecto a su dirección (distancia en altos de imagen).
+		const float off = std::sin(t) * wander * kWanderRange + (st.rnd() - 0.5f) * 0.03f;
+		pos = e.a + glm::vec2(perp.x * off / aspect, perp.y * off);
+	}
+	pos = glm::clamp(pos, glm::vec2(0.002f), glm::vec2(0.998f));
+
+	const float th = glm::radians(e.angle + (st.rnd() - 0.5f) * e.spread);
+	const float f = e.push * (0.6f + 0.8f * st.rnd());
+	ofFloatColor col(1, 1, 1);
+	if (pal.sat > 0) {
+		float h, s, v;
+		rgbToHsv(e.color, h, s, v);
+		col = hsv(std::fmod(h + (st.rnd() - 0.5f) * 0.12f + 1.0f, 1.0f), s * pal.sat, v);
+	}
+	const float amount = 1.0f + 0.5f * st.rnd();
+	const float variation = 1.0f + (2.0f * st.rnd() - 1.0f) * glm::clamp(e.sizeVariation, 0.0f, 1.0f);
+	const float radius = std::max(e.dropSize, 0.01f) * std::max(variation, 0.05f) * kDropScale;
+	splat(pos.x, pos.y, std::cos(th) * f, std::sin(th) * f, col, amount, radius);
 }
 
 void FluidSim::update(float dt, const FluidParams& p) {
@@ -358,7 +437,7 @@ void FluidSim::update(float dt, const FluidParams& p) {
 
 	simTime += dt;
 	emit(dt, p);
-	const Direction& dir = kDirections[std::clamp(p.direction, 0, 3)];
+	const glm::vec2 g = angleDir(p.gravityAngle);
 	const glm::vec2 st(1.0f / simW, 1.0f / simH), dt2(1.0f / dyeW, 1.0f / dyeH);
 
 	pass(shCurl, curlTex, [&](ofShader& s) {
@@ -377,7 +456,7 @@ void FluidSim::update(float dt, const FluidParams& p) {
 		s.setUniformTexture("uV", vel.read().getTexture(), 0);
 		s.setUniformTexture("uD", dye.read().getTexture(), 1);
 		s.setUniform2f("texel", st);
-		s.setUniform2f("g", dir.d * p.gravity);
+		s.setUniform2f("g", g * p.gravity);
 		s.setUniform1f("dt", dt);
 	});
 	vel.swap();
@@ -426,7 +505,7 @@ void FluidSim::update(float dt, const FluidParams& p) {
 	pass(shEdge, dye.write(), [&](ofShader& s) {
 		s.setUniformTexture("uT", dye.read().getTexture(), 0);
 		s.setUniform2f("texel", dt2);
-		s.setUniform4f("ex", dir.exits);
+		s.setUniform4f("ex", exitsFor(g));
 		s.setUniform1f("w", 0.07f);
 	});
 	dye.swap();
