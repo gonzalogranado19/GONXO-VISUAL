@@ -41,13 +41,16 @@ Emisores (con el ratón sobre el visor, como en Blender):
 
 | Tecla | Acción |
 | --- | --- |
-| Mayús+A | Añadir emisor (Punto o Línea) donde está el ratón |
+| Mayús+A | Añadir emisor (Punto, Línea o Disparos) donde está el ratón |
 | Clic / arrastrar | Seleccionar / mover. Arrastra la punta de la flecha para cambiar dirección y empuje (Ctrl: pasos de 15°) |
 | G | Mover con el ratón (clic o Intro confirma, clic derecho o Esc cancela) |
 | Mayús+D | Duplicar y mover |
 | X o Supr | Borrar |
 | H / Alt+H | Ocultar / mostrar ocultos |
 | Mayús+Alt+Z | Mostrar u ocultar los gizmos (botón «Overlays») |
+
+Para empezar rápido con tinta de colores: **Archivo → Nuevo desde ejemplo → Tinta y disparos**
+(estilo Tinta luminosa con resplandor, un emisor de disparos y paredes cerradas).
 
 Los paneles se pueden arrastrar y acoplar donde quieras; la distribución se recuerda.
 Los PNG exportados se guardan en `bin\data\renders`.

@@ -17,12 +17,25 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 - Deshacer y rehacer (Ctrl+Z / Ctrl+Mayús+Z) y menú Editar.
 - Botón «Overlays» en el visor (Mayús+Alt+Z) para ver el resultado sin los gizmos.
   Los gizmos nunca salen en el PNG exportado.
+- Estilo «Tinta luminosa» (v0.3): el color de cada gota brilla tal cual sobre negro y los colores se mezclan;
+  superficie con Intensidad y Relieve.
+- Resplandor para todos los estilos, con Intensidad, Radio y Umbral como el Glow de After Effects.
+  Se ve igual en el visor y en el PNG.
+- Emisores en modo «Disparos»: chorros rápidos que avanzan como un cometa, con Duración y Disparos por segundo.
+- Para todos los emisores: Zona (de dónde sale cada gota o disparo, óvalo en el visor), Apertura hasta 360° y
+  Modo de color: Fijo, Al azar o Rueda (con Paso de color).
+- «Emisor de disparos» en el menú Añadir (Mayús+A) y ejemplo Archivo → Nuevo desde ejemplo → Tinta y disparos,
+  parecido al vídeo de referencia.
+- Paredes cerradas (sección Gravedad): el líquido no sale de la imagen y se acumula en los bordes.
+- Calidad «Ultra»: más resolución de simulación para remolinos más finos.
 
 ### Cambiado
 - Los emisores sustituyen a «Fuentes de líquido» (número de fuentes, dirección, ritmo, tamaño, empuje y
   recorrido globales).
 - Formato de proyecto 2. Los proyectos de la 0.1.0 se abren y se convierten solos: cada fuente pasa a ser
   un emisor Punto en el mismo borde y la dirección pasa a ser el ángulo de la gravedad.
+- Formato de proyecto 3 (tinta, resplandor, disparos, paredes). Los proyectos de formato 1 y 2 se abren igual
+  que antes.
 
 ## [0.1.0] - 2026-12-02
 

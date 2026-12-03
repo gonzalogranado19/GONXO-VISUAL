@@ -95,6 +95,10 @@ Simulación 2D en GPU a baja resolución, dibujada a la resolución final. Grave
 desvanecimiento; emisores animables; obstáculos y máscaras desde imagen o vídeo; material líquido; repetible con
 la misma semilla.
 
+Emisores de gotas o de disparos (chorros que avanzan como un cometa), con zona de salida y color fijo, al azar o en
+rueda. Estilo «Tinta luminosa» con resplandor y paredes cerradas para acercarse al vídeo de referencia de Gonzalo
+(tinta de colores puros, un disparo de color nuevo cada segundo, el color acumulado en los bordes).
+
 ## Módulo de ambilight
 
 1. Zonas dibujadas sobre el visor, cada una asociada a sus LEDs.
