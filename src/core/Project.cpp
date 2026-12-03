@@ -28,11 +28,13 @@ glm::vec2 vec2FromJson(const ofJson& j, const glm::vec2& fallback) {
 
 ofJson emitterToJson(const Emitter& e) {
 	return {
-		{ "name", e.name }, { "type", e.type }, { "a", vec2ToJson(e.a) }, { "b", vec2ToJson(e.b) },
+		{ "name", e.name }, { "type", e.type }, { "mode", e.mode }, { "a", vec2ToJson(e.a) }, { "b", vec2ToJson(e.b) },
 		{ "angle", e.angle }, { "spread", e.spread }, { "push", e.push }, { "rate", e.rate },
 		{ "dropSize", e.dropSize }, { "sizeVariation", e.sizeVariation },
+		{ "shotLength", e.shotLength }, { "scatter", e.scatter },
 		{ "wanderAmount", e.wanderAmount }, { "wanderSpeed", e.wanderSpeed },
-		{ "color", colorToJson(e.color) }, { "enabled", e.enabled }, { "solo", e.solo }, { "seed", e.seed },
+		{ "color", colorToJson(e.color) }, { "colorMode", e.colorMode }, { "hueStep", e.hueStep },
+		{ "enabled", e.enabled }, { "solo", e.solo }, { "seed", e.seed },
 	};
 }
 
@@ -40,6 +42,12 @@ Emitter emitterFromJson(const ofJson& j) {
 	Emitter e;
 	e.name = j.value("name", e.name);
 	e.type = j.value("type", e.type) == Emitter::Line ? Emitter::Line : Emitter::Point;
+	// Formato 3: modo, duración, zona y modo de color. Sin ellos (formato 2) el emisor suelta gotas como antes.
+	e.mode = j.value("mode", e.mode) == Emitter::Shots ? Emitter::Shots : Emitter::Drops;
+	e.shotLength = j.value("shotLength", e.shotLength);
+	e.scatter = j.value("scatter", e.scatter);
+	e.colorMode = std::clamp(j.value("colorMode", e.colorMode), 0, 2);
+	e.hueStep = j.value("hueStep", e.hueStep);
 	e.a = vec2FromJson(j.value("a", ofJson()), e.a);
 	e.b = vec2FromJson(j.value("b", ofJson()), e.b);
 	e.angle = j.value("angle", e.angle);
@@ -84,10 +92,12 @@ ofJson projectToJson(const ProjectData& d) {
 	j["fluid"] = {
 		{ "palette", f.palette },
 		{ "speed", f.speed }, { "viscosity", f.viscosity }, { "curl", f.curl }, { "fade", f.fade },
-		{ "gravityAngle", f.gravityAngle }, { "gravity", f.gravity },
+		{ "gravityAngle", f.gravityAngle }, { "gravity", f.gravity }, { "closedWalls", f.closedWalls },
 		{ "emitters", emitters },
 		{ "shine", f.shine }, { "relief", f.relief }, { "edge", f.edge }, { "metal", f.metal }, { "shadow", f.shadow },
 		{ "mainColor", colorToJson(f.mainColor) }, { "background", colorToJson(f.background) },
+		{ "inkGain", f.inkGain }, { "inkRelief", f.inkRelief },
+		{ "glow", f.glow }, { "glowRadius", f.glowRadius }, { "glowThreshold", f.glowThreshold },
 		{ "seed", f.seed }, { "quality", f.quality },
 	};
 	return j;
@@ -142,8 +152,15 @@ bool loadProject(const std::string& path, ProjectData& d, std::string& error) {
 			f.shadow = s.value("shadow", f.shadow);
 			f.mainColor = colorFromJson(s.value("mainColor", ofJson()), f.mainColor);
 			f.background = colorFromJson(s.value("background", ofJson()), f.background);
+			// Formato 3 (v0.3): tinta luminosa y resplandor. Si faltan, valen lo de siempre (sin resplandor).
+			f.closedWalls = s.value("closedWalls", f.closedWalls);
+			f.inkGain = s.value("inkGain", f.inkGain);
+			f.inkRelief = s.value("inkRelief", f.inkRelief);
+			f.glow = s.value("glow", f.glow);
+			f.glowRadius = s.value("glowRadius", f.glowRadius);
+			f.glowThreshold = s.value("glowThreshold", f.glowThreshold);
 			f.seed = s.value("seed", f.seed);
-			f.quality = s.value("quality", f.quality);
+			f.quality = std::clamp(s.value("quality", f.quality), 0, 3);
 
 			if (format < 2) {
 				// Formato 1 (v0.1): fuentes automáticas repartidas por un borde -> emisores tipo Punto.

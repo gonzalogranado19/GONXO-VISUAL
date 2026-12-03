@@ -159,6 +159,14 @@ void ofApp::drawMenuBar() {
 	if (!ImGui::BeginMainMenuBar()) return;
 	if (ImGui::BeginMenu("Archivo")) {
 		if (ImGui::MenuItem("Nuevo", "Ctrl+N")) newProject();
+		if (ImGui::BeginMenu("Nuevo desde ejemplo")) {
+			if (ImGui::MenuItem("Tinta y disparos")) newProject(true);
+			if (ImGui::BeginItemTooltip()) {
+				ImGui::TextUnformatted("Tinta luminosa sobre negro, un disparo de color nuevo cada segundo y paredes cerradas.");
+				ImGui::EndTooltip();
+			}
+			ImGui::EndMenu();
+		}
 		if (ImGui::MenuItem("Abrir...", "Ctrl+O")) openProject();
 		if (ImGui::MenuItem("Guardar", "Ctrl+S")) saveProject(false);
 		if (ImGui::MenuItem("Guardar como...", "Ctrl+Mayús+S")) saveProject(true);
@@ -280,15 +288,21 @@ void ofApp::drawProperties() {
 
 	if (ImGui::CollapsingHeader("Estilo", ImGuiTreeNodeFlags_DefaultOpen)) {
 		const auto& pals = gv::fluidPalettes();
+		// Todos los botones con el ancho del nombre más largo.
+		float buttonW = ImGui::GetFontSize() * 7.0f;
+		for (const auto& pal : pals) {
+			buttonW = std::max(buttonW, ImGui::CalcTextSize(pal.name.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+		}
 		for (int i = 0; i < int(pals.size()); ++i) {
 			if (i % 3) ImGui::SameLine();
 			const bool sel = f.palette == i;
 			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-			if (ImGui::Button(pals[i].name.c_str(), ImVec2(ImGui::GetFontSize() * 7.0f, 0))) {
+			if (ImGui::Button(pals[i].name.c_str(), ImVec2(buttonW, 0))) {
 				f.palette = i;
 				f.mainColor = pals[i].c2;
 				f.background = pals[i].bg;
 				f.metal = pals[i].metal;
+				f.glow = pals[i].glow;
 				changed = true;
 			}
 			if (sel) ImGui::PopStyleColor();
@@ -304,9 +318,12 @@ void ofApp::drawProperties() {
 	if (ImGui::CollapsingHeader("Gravedad", ImGuiTreeNodeFlags_DefaultOpen)) {
 		changed |= gv::angleDial("Ángulo", f.gravityAngle,
 			"Hacia dónde cae el líquido: 270° abajo, 90° arriba, 0° derecha, 180° izquierda. "
-			"El líquido desaparece por el borde hacia el que cae.");
+			"El líquido desaparece por el borde hacia el que cae (salvo con paredes cerradas).");
 		changed |= ImGui::SliderFloat("Fuerza", &f.gravity, 0.0f, 300.0f, "%.0f");
 		help("Lo rápido que cae. 0 = flota.");
+		changed |= ImGui::Checkbox("Paredes cerradas", &f.closedWalls);
+		help("El líquido no sale de la imagen: choca, resbala por los bordes y se desvanece poco a poco. "
+			"Así el color se acumula en el marco, bueno para el ambilight.");
 	}
 
 	if (ImGui::CollapsingHeader("Movimiento", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -318,17 +335,35 @@ void ofApp::drawProperties() {
 	}
 
 	if (ImGui::CollapsingHeader("Superficie")) {
-		changed |= ImGui::SliderFloat("Brillo", &f.shine, 0.0f, 3.0f, "%.2f");
-		changed |= ImGui::SliderFloat("Relieve", &f.relief, 0.0f, 40.0f, "%.1f");
-		changed |= ImGui::SliderFloat("Grosor del borde", &f.edge, 0.03f, 0.8f, "%.2f");
-		changed |= ImGui::SliderFloat("Metalizado", &f.metal, 0.0f, 1.0f, "%.2f");
-		changed |= ImGui::SliderFloat("Sombra", &f.shadow, 0.0f, 0.8f, "%.2f");
-		const char* qualities[] = { "Normal", "Alta", "Máxima" };
-		if (ImGui::Combo("Calidad", &f.quality, qualities, 3)) {
+		const auto& pals = gv::fluidPalettes();
+		const bool inkStyle = pals[std::clamp(f.palette, 0, int(pals.size()) - 1)].emissive > 0.5f;
+		if (inkStyle) {
+			changed |= ImGui::SliderFloat("Intensidad", &f.inkGain, 0.1f, 4.0f, "%.2f");
+			help("Cuánto brilla la tinta. Donde se acumula mucha, el color se aclara hacia el blanco.");
+			changed |= ImGui::SliderFloat("Relieve", &f.inkRelief, 0.0f, 2.0f, "%.2f");
+			help("Sombreado suave que marca las vetas y los remolinos. 0 = tinta plana.");
+		} else {
+			changed |= ImGui::SliderFloat("Brillo", &f.shine, 0.0f, 3.0f, "%.2f");
+			changed |= ImGui::SliderFloat("Relieve", &f.relief, 0.0f, 40.0f, "%.1f");
+			changed |= ImGui::SliderFloat("Grosor del borde", &f.edge, 0.03f, 0.8f, "%.2f");
+			changed |= ImGui::SliderFloat("Metalizado", &f.metal, 0.0f, 1.0f, "%.2f");
+			changed |= ImGui::SliderFloat("Sombra", &f.shadow, 0.0f, 0.8f, "%.2f");
+		}
+		const char* qualities[] = { "Normal", "Alta", "Máxima", "Ultra" };
+		if (ImGui::Combo("Calidad", &f.quality, qualities, 4)) {
 			changed = true;
 			applyOutputSize();
 		}
-		help("Resolución de la simulación. Máxima da más detalle y gasta más tarjeta gráfica.");
+		help("Resolución de la simulación. Cuanto más alta, remolinos más finos y más trabajo para la tarjeta gráfica.");
+	}
+
+	if (ImGui::CollapsingHeader("Resplandor")) {
+		changed |= ImGui::SliderFloat("Intensidad##glow", &f.glow, 0.0f, 3.0f, "%.2f");
+		help("Halo de luz alrededor de lo que más brilla, como el Glow de After Effects. 0 = sin resplandor.");
+		changed |= ImGui::SliderFloat("Radio##glow", &f.glowRadius, 0.0f, 1.0f, "%.2f");
+		help("Lo lejos que llega el halo.");
+		changed |= ImGui::SliderFloat("Umbral##glow", &f.glowThreshold, 0.0f, 1.0f, "%.2f");
+		help("Solo brilla lo que es más claro que este valor. Bájalo para que brille más zona.");
 	}
 
 	if (ImGui::CollapsingHeader("Salida", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -499,8 +534,9 @@ void ofApp::applyOutputSize() {
 }
 
 //--------------------------------------------------------------
-void ofApp::newProject() {
+void ofApp::newProject(bool inkShotsExample) {
 	project = gv::ProjectData();
+	if (inkShotsExample) project.fluid = gv::inkShotsExample(outputAspect());
 	emitters.reset(project.fluid);
 	projectPath.clear();
 	dirty = false;
@@ -509,7 +545,7 @@ void ofApp::newProject() {
 	applyOutputSize();
 	clearUndo();
 	updateTitle();
-	setStatus("Proyecto nuevo");
+	setStatus(inkShotsExample ? "Proyecto nuevo desde el ejemplo «Tinta y disparos»" : "Proyecto nuevo");
 }
 
 void ofApp::openProject() {

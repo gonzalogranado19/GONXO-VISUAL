@@ -35,9 +35,15 @@ void main(){
 
 const char* kHead = "#version 330\nin vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB;\nout vec4 fragColor;\n";
 
+// Mancha gaussiana: suma color (replace = 0) o lleva el valor hacia color (replace = 1, chorro constante).
 const char* kSplat = R"(
-uniform sampler2D uT; uniform float aspect; uniform float radius; uniform vec4 color; uniform vec2 point;
-void main(){ vec2 p = vUv - point; p.x *= aspect; fragColor = texture(uT, vUv) + color * exp(-dot(p, p) / radius); })";
+uniform sampler2D uT; uniform float aspect; uniform float radius; uniform vec4 color; uniform vec2 point; uniform float replace;
+void main(){
+	vec2 p = vUv - point; p.x *= aspect;
+	float w = exp(-dot(p, p) / radius);
+	vec4 s = texture(uT, vUv);
+	fragColor = mix(s + color * w, mix(s, color, w), replace);
+})";
 
 const char* kAdvect = R"(
 uniform sampler2D uV; uniform sampler2D uS; uniform vec2 vTexel; uniform float dt; uniform float diss;
@@ -102,13 +108,31 @@ void main(){
 })";
 
 // Material líquido: relieve a partir de la densidad, brillo especular, reflejo de estudio y sombra.
+// Tinta luminosa (emissive = 1): el color de las gotas brilla tal cual sobre el fondo, con relieve suave.
+// Al final se suma el resplandor (uGlow), calculado aparte a resolución de tinta.
 const char* kShow = R"(
-uniform sampler2D uD; uniform vec2 dTexel;
+uniform sampler2D uD; uniform sampler2D uGlow; uniform vec2 dTexel;
 uniform vec3 bg; uniform vec3 c1; uniform vec3 c2; uniform vec3 c3;
 uniform float metal; uniform float shine; uniform float relief; uniform float edge; uniform float ink; uniform float shadow;
+uniform float emissive; uniform float inkGain; uniform float inkRelief; uniform float glow;
 float h(vec2 p){ return texture(uD, p).a; }
+float lum(vec2 p){ vec3 t = texture(uD, p).rgb; return max(t.r, max(t.g, t.b)); }
+vec3 inkColor(vec4 c){
+	float sx = lum(vUv + vec2(dTexel.x, 0.0)) - lum(vUv - vec2(dTexel.x, 0.0));
+	float sy = lum(vUv + vec2(0.0, dTexel.y)) - lum(vUv - vec2(0.0, dTexel.y));
+	vec3 n = normalize(vec3(-sx * inkRelief * 6.0, -sy * inkRelief * 6.0, 1.0));
+	vec3 L = normalize(vec3(-0.35, 0.55, 1.0));
+	float dif = mix(1.0, clamp(dot(n, L) * 1.2, 0.45, 1.3), min(inkRelief, 1.0));
+	float sp = pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 60.0) * inkRelief * 0.35;
+	vec3 col = c.rgb * inkGain;
+	return bg + col * dif + sp * min(max(col.r, max(col.g, col.b)), 1.0);
+}
 void main(){
 	vec4 c = texture(uD, vUv); float a = c.a;
+	if (emissive > 0.5) {
+		fragColor = vec4(inkColor(c) + texture(uGlow, vUv).rgb * glow, 1.0);
+		return;
+	}
 	float hx = h(vUv + vec2(dTexel.x, 0.0)) - h(vUv - vec2(dTexel.x, 0.0));
 	float hy = h(vUv + vec2(0.0, dTexel.y)) - h(vUv - vec2(0.0, dTexel.y));
 	vec3 n = normalize(vec3(-hx * relief, -hy * relief, 1.0));
@@ -128,7 +152,37 @@ void main(){
 	float cov = smoothstep(edge * 0.45, edge, a);
 	float s = smoothstep(0.0, edge, texture(uD, vUv + vec2(-0.006, 0.01)).a);
 	vec3 b = bg * (1.0 - shadow * s * (1.0 - cov));
-	fragColor = vec4(mix(b, col, cov), 1.0);
+	fragColor = vec4(mix(b, col, cov) + texture(uGlow, vUv).rgb * glow, 1.0);
+})";
+
+// Resplandor: se queda con lo que pasa del umbral (con rodilla suave) y lo reduce a la mitad.
+const char* kGlowPre = R"(
+uniform sampler2D uT; uniform vec2 srcTexel; uniform float threshold;
+void main(){
+	vec3 c = 0.25 * (texture(uT, vUv + srcTexel * vec2(-1.0, -1.0)).rgb + texture(uT, vUv + srcTexel * vec2(1.0, -1.0)).rgb
+		+ texture(uT, vUv + srcTexel * vec2(-1.0, 1.0)).rgb + texture(uT, vUv + srcTexel * vec2(1.0, 1.0)).rgb);
+	float br = max(c.r, max(c.g, c.b));
+	float knee = max(threshold * 0.5, 1e-4);
+	float rq = clamp(br - threshold + knee, 0.0, 2.0 * knee);
+	rq = rq * rq / (4.0 * knee);
+	fragColor = vec4(c * max(rq, br - threshold) / max(br, 1e-4), 1.0);
+})";
+
+// Reducir a la mitad (media de 4x4 píxeles con 4 lecturas filtradas).
+const char* kGlowDown = R"(
+uniform sampler2D uT; uniform vec2 srcTexel;
+void main(){
+	fragColor = 0.25 * (texture(uT, vUv + srcTexel * vec2(-1.0, -1.0)) + texture(uT, vUv + srcTexel * vec2(1.0, -1.0))
+		+ texture(uT, vUv + srcTexel * vec2(-1.0, 1.0)) + texture(uT, vUv + srcTexel * vec2(1.0, 1.0)));
+})";
+
+// Ampliar el nivel pequeño y sumarlo (con mezcla aditiva) al nivel de encima.
+const char* kGlowUp = R"(
+uniform sampler2D uT; uniform vec2 srcTexel; uniform float k;
+void main(){
+	vec4 s = 0.25 * (texture(uT, vUv + srcTexel * vec2(-0.5, -0.5)) + texture(uT, vUv + srcTexel * vec2(0.5, -0.5))
+		+ texture(uT, vUv + srcTexel * vec2(-0.5, 0.5)) + texture(uT, vUv + srcTexel * vec2(0.5, 0.5)));
+	fragColor = vec4(s.rgb * k, 1.0);
 })";
 
 glm::ivec2 dims(int base, float aspect) {
@@ -187,6 +241,20 @@ Emitter makeEmitter(int type, glm::vec2 pos, float angle, float aspect, uint32_t
 	return e;
 }
 
+Emitter makeShotEmitter(glm::vec2 pos, float aspect, uint32_t seed) {
+	Emitter e = makeEmitter(Emitter::Point, pos, 90.0f, aspect, seed);
+	e.mode = Emitter::Shots;
+	e.spread = 360.0f;
+	e.push = 300.0f;
+	e.rate = 1.0f;
+	e.dropSize = 3.0f;
+	e.sizeVariation = 0.3f;
+	e.shotLength = 0.3f;
+	e.scatter = 0.7f;
+	e.colorMode = Emitter::RandomColor;
+	return e;
+}
+
 std::vector<Emitter> legacyEmitters(int direction, int sources, float rate, float dropSize, float push, float wander, float aspect) {
 	direction = std::clamp(direction, 0, 3);
 	aspect = std::max(aspect, 0.01f);
@@ -220,14 +288,42 @@ std::vector<Emitter> defaultEmitters() {
 
 const std::vector<FluidPalette>& fluidPalettes() {
 	static const std::vector<FluidPalette> p = {
-		{ "Oro líquido", hex(0x2e1903), hex(0xc98a1d), hex(0xfff0c2), hex(0x0b0906), 0.80f, 0.0f, 0.0f },
-		{ "Mercurio", hex(0x15181d), hex(0x8f98a3), hex(0xffffff), hex(0x07080a), 0.95f, 0.0f, 0.0f },
-		{ "Miel", hex(0x4a1c02), hex(0xe3890f), hex(0xffe6a6), hex(0x120a04), 0.30f, 0.0f, 0.0f },
-		{ "Iridiscente", hex(0x101014), hex(0xffffff), hex(0xffffff), hex(0x06060a), 0.35f, 1.0f, 0.85f },
-		{ "Lava", hex(0x2a0402), hex(0xff3e12), hex(0xffd27a), hex(0x050202), 0.20f, 0.0f, 0.0f },
-		{ "Perla", hex(0x8a85a3), hex(0xf1e8ef), hex(0xffffff), hex(0x17151d), 0.55f, 0.35f, 0.35f },
+		{ "Oro líquido", hex(0x2e1903), hex(0xc98a1d), hex(0xfff0c2), hex(0x0b0906), 0.80f, 0.0f, 0.0f, 0.0f, 0.0f },
+		{ "Mercurio", hex(0x15181d), hex(0x8f98a3), hex(0xffffff), hex(0x07080a), 0.95f, 0.0f, 0.0f, 0.0f, 0.0f },
+		{ "Miel", hex(0x4a1c02), hex(0xe3890f), hex(0xffe6a6), hex(0x120a04), 0.30f, 0.0f, 0.0f, 0.0f, 0.0f },
+		{ "Iridiscente", hex(0x101014), hex(0xffffff), hex(0xffffff), hex(0x06060a), 0.35f, 1.0f, 0.85f, 0.0f, 0.0f },
+		{ "Lava", hex(0x2a0402), hex(0xff3e12), hex(0xffd27a), hex(0x050202), 0.20f, 0.0f, 0.0f, 0.0f, 0.0f },
+		{ "Perla", hex(0x8a85a3), hex(0xf1e8ef), hex(0xffffff), hex(0x17151d), 0.55f, 0.35f, 0.35f, 0.0f, 0.0f },
+		{ "Tinta luminosa", hex(0x000000), hex(0xffffff), hex(0xffffff), hex(0x000000), 0.0f, 1.0f, 1.0f, 1.0f, 0.8f },
 	};
 	return p;
+}
+
+FluidParams inkShotsExample(float aspect) {
+	FluidParams f;
+	const auto& pals = fluidPalettes();
+	for (int i = 0; i < int(pals.size()); ++i) {
+		if (pals[i].emissive > 0.5f) f.palette = i;
+	}
+	const FluidPalette& pal = pals[f.palette];
+	f.mainColor = pal.c2;
+	f.background = pal.bg;
+	f.metal = pal.metal;
+	f.glow = pal.glow;
+	f.glowRadius = 0.6f;
+	f.glowThreshold = 0.3f;
+	f.inkGain = 1.4f;
+	f.inkRelief = 0.5f;
+	f.gravity = 0.0f;
+	f.closedWalls = true;
+	f.viscosity = 0.2f;
+	f.curl = 14.0f;
+	f.fade = 0.4f;
+	f.quality = 2;
+	Emitter e = makeShotEmitter({ 0.5f, 0.5f }, aspect, 1);
+	e.name = "Disparos";
+	f.emitters = { e };
+	return f;
 }
 
 FluidSim::~FluidSim() {
@@ -246,6 +342,7 @@ bool FluidSim::buildShaders() {
 		{ &shCurl, kCurl, "curl" }, { &shVort, kVorticity, "vorticity" }, { &shForce, kForce, "force" },
 		{ &shPressure, kPressure, "pressure" }, { &shGrad, kGradient, "gradient" }, { &shScale, kScale, "scale" },
 		{ &shEdge, kEdge, "edge" }, { &shShow, kShow, "show" },
+		{ &shGlowPre, kGlowPre, "glow-pre" }, { &shGlowDown, kGlowDown, "glow-down" }, { &shGlowUp, kGlowUp, "glow-up" },
 	};
 	for (const auto& it : items) {
 		bool ok = it.sh->setupShaderFromSource(GL_VERTEX_SHADER, kVertex)
@@ -306,9 +403,9 @@ bool FluidSim::setup(int outW, int outH, int quality) {
 		if (!buildShaders()) return false;
 		shadersBuilt = true;
 	}
-	static const int kSim[] = { 112, 144, 192 };
-	static const int kDye[] = { 640, 960, 1400 };
-	quality = std::clamp(quality, 0, 2);
+	static const int kSim[] = { 112, 144, 192, 256 };
+	static const int kDye[] = { 640, 960, 1400, 1920 };
+	quality = std::clamp(quality, 0, 3);
 	float aspect = float(std::max(outW, 1)) / float(std::max(outH, 1));
 	glm::ivec2 s = dims(kSim[quality], aspect), d = dims(kDye[quality], aspect);
 	simW = s.x;
@@ -323,6 +420,14 @@ bool FluidSim::setup(int outW, int outH, int quality) {
 	allocate(curlTex, simW, simH);
 	allocate(dye.a, dyeW, dyeH);
 	allocate(dye.b, dyeW, dyeH);
+	// Resplandor: la imagen a resolución de tinta y hasta 6 niveles, cada uno la mitad del anterior.
+	allocate(look, dyeW, dyeH);
+	glowLevels.clear();
+	glowLevels.reserve(6);
+	for (int w = dyeW / 2, h = dyeH / 2; glowLevels.size() < 6 && w >= 4 && h >= 4; w /= 2, h /= 2) {
+		glowLevels.emplace_back();
+		allocate(glowLevels.back(), w, h);
+	}
 	ready = true;
 	ofLogNotice("FluidSim") << "simulación " << simW << "x" << simH << ", tinta " << dyeW << "x" << dyeH;
 	return true;
@@ -347,7 +452,7 @@ void FluidSim::pass(ofShader& sh, ofFbo& target, const std::function<void(ofShad
 	sh.end();
 }
 
-void FluidSim::splat(float x, float y, float vx, float vy, const ofFloatColor& col, float amount, float radius) {
+void FluidSim::splat(float x, float y, float vx, float vy, const ofFloatColor& col, float amount, float radius, bool replaceVel) {
 	const float aspect = float(dyeW) / float(dyeH);
 	pass(shSplat, vel.write(), [&](ofShader& s) {
 		s.setUniformTexture("uT", vel.read().getTexture(), 0);
@@ -356,6 +461,7 @@ void FluidSim::splat(float x, float y, float vx, float vy, const ofFloatColor& c
 		s.setUniform1f("radius", radius);
 		s.setUniform4f("color", vx, vy, 0.0f, 0.0f);
 		s.setUniform2f("point", x, y);
+		s.setUniform1f("replace", replaceVel ? 1.0f : 0.0f);
 	});
 	vel.swap();
 	pass(shSplat, dye.write(), [&](ofShader& s) {
@@ -365,6 +471,7 @@ void FluidSim::splat(float x, float y, float vx, float vy, const ofFloatColor& c
 		s.setUniform1f("radius", radius);
 		s.setUniform4f("color", col.r * amount, col.g * amount, col.b * amount, amount);
 		s.setUniform2f("point", x, y);
+		s.setUniform1f("replace", 0.0f);
 	});
 	dye.swap();
 }
@@ -386,16 +493,22 @@ void FluidSim::emit(float dt, const FluidParams& p) {
 			it = states.emplace(e.seed, std::move(st)).first;
 		}
 		EmitterState& st = it->second;
+		const bool shots = e.mode == Emitter::Shots;
 		st.timer -= dt * std::max(e.rate, 0.0f);
-		for (int guard = 0; st.timer <= 0.0f && guard < 16; ++guard) {
+		for (int guard = 0; st.timer <= 0.0f && guard < (shots ? 2 : 16); ++guard) {
 			st.timer += 0.5f + st.rnd();
-			spawnDrop(e, st, pal);
+			if (shots) startShot(e, st, pal);
+			else spawnDrop(e, st, pal);
 		}
 		st.timer = std::max(st.timer, 0.0f);
+		if (shots) advanceShot(st, dt);
+		else st.shotLeft = 0.0f; // al pasar de Disparos a Gotas, el disparo en curso se corta
 	}
 }
 
-void FluidSim::spawnDrop(const Emitter& e, EmitterState& st, const FluidPalette& pal) {
+// De dónde sale una gota o un disparo. Gasta un aleatorio (y dos más si hay Zona): con Zona 0 las gotas
+// salen exactamente igual que en la v0.2.
+glm::vec2 FluidSim::spawnPos(const Emitter& e, EmitterState& st) {
 	const float aspect = float(dyeW) / float(dyeH);
 	const glm::vec2 dir = angleDir(e.angle);
 	const glm::vec2 perp(-dir.y, dir.x);
@@ -411,20 +524,66 @@ void FluidSim::spawnDrop(const Emitter& e, EmitterState& st, const FluidPalette&
 		const float off = std::sin(t) * wander * kWanderRange + (st.rnd() - 0.5f) * 0.03f;
 		pos = e.a + glm::vec2(perp.x * off / aspect, perp.y * off);
 	}
-	pos = glm::clamp(pos, glm::vec2(0.002f), glm::vec2(0.998f));
+	// Zona: un sitio al azar dentro de una elipse; con 1 y el emisor en el centro abarca toda la imagen.
+	const float zone = glm::clamp(e.scatter, 0.0f, 1.0f);
+	if (zone > 0.0f) {
+		const float ang = st.rnd() * float(TWO_PI), r = std::sqrt(st.rnd()) * zone * 0.5f;
+		pos += glm::vec2(std::cos(ang), std::sin(ang)) * r;
+	}
+	return glm::clamp(pos, glm::vec2(0.002f), glm::vec2(0.998f));
+}
 
+ofFloatColor FluidSim::pickColor(const Emitter& e, EmitterState& st, const FluidPalette& pal) {
+	if (pal.sat <= 0) return ofFloatColor(1, 1, 1); // estilos de un solo color
+	float h, s, v;
+	rgbToHsv(e.color, h, s, v);
+	if (e.colorMode == Emitter::RandomColor) {
+		h = st.rnd();
+	} else if (e.colorMode == Emitter::WheelColor) {
+		st.hue = st.hue < 0.0f ? h : std::fmod(st.hue + e.hueStep / 360.0f + 1.0f, 1.0f);
+		h = st.hue;
+	} else {
+		h = std::fmod(h + (st.rnd() - 0.5f) * 0.12f + 1.0f, 1.0f); // Fijo: un poco de variación
+	}
+	return hsv(h, s * pal.sat, v);
+}
+
+void FluidSim::spawnDrop(const Emitter& e, EmitterState& st, const FluidPalette& pal) {
+	const glm::vec2 pos = spawnPos(e, st);
 	const float th = glm::radians(e.angle + (st.rnd() - 0.5f) * e.spread);
 	const float f = e.push * (0.6f + 0.8f * st.rnd());
-	ofFloatColor col(1, 1, 1);
-	if (pal.sat > 0) {
-		float h, s, v;
-		rgbToHsv(e.color, h, s, v);
-		col = hsv(std::fmod(h + (st.rnd() - 0.5f) * 0.12f + 1.0f, 1.0f), s * pal.sat, v);
-	}
+	const ofFloatColor col = pickColor(e, st, pal);
 	const float amount = 1.0f + 0.5f * st.rnd();
 	const float variation = 1.0f + (2.0f * st.rnd() - 1.0f) * glm::clamp(e.sizeVariation, 0.0f, 1.0f);
 	const float radius = std::max(e.dropSize, 0.01f) * std::max(variation, 0.05f) * kDropScale;
 	splat(pos.x, pos.y, std::cos(th) * f, std::sin(th) * f, col, amount, radius);
+}
+
+// Un disparo: durante shotLength segundos la fuente avanza en su dirección dejando un chorro de tinta,
+// como un cometa. Si llega otro disparo antes de acabar, el nuevo sustituye al anterior.
+void FluidSim::startShot(const Emitter& e, EmitterState& st, const FluidPalette& pal) {
+	st.shotPos = spawnPos(e, st);
+	const float th = glm::radians(e.angle + (st.rnd() - 0.5f) * e.spread);
+	st.shotDir = { std::cos(th), std::sin(th) };
+	st.shotPush = e.push * (0.8f + 0.4f * st.rnd());
+	st.shotColor = pickColor(e, st, pal);
+	const float variation = 1.0f + (2.0f * st.rnd() - 1.0f) * glm::clamp(e.sizeVariation, 0.0f, 1.0f);
+	st.shotRadius = std::max(e.dropSize, 0.01f) * std::max(variation, 0.05f) * kDropScale;
+	st.shotLeft = std::max(e.shotLength, 0.02f);
+}
+
+void FluidSim::advanceShot(EmitterState& st, float dt) {
+	if (st.shotLeft <= 0.0f) return;
+	const float step = std::min(dt, st.shotLeft);
+	st.shotLeft -= dt;
+	// La tinta por fotograma depende del tiempo, no de los fps: el mismo disparo a 30 o a 60 fps.
+	const float amount = 0.6f * step * 60.0f;
+	splat(st.shotPos.x, st.shotPos.y, st.shotDir.x * st.shotPush, st.shotDir.y * st.shotPush, st.shotColor, amount,
+		st.shotRadius, true);
+	// La fuente avanza algo más despacio que el chorro: la cabeza del cometa va cargada de tinta.
+	// La velocidad va en celdas de simulación por segundo; se pasa a fracción de la imagen.
+	st.shotPos += st.shotDir * st.shotPush * 0.85f * step * glm::vec2(1.0f / simW, 1.0f / simH);
+	if (st.shotPos.x < 0.0f || st.shotPos.x > 1.0f || st.shotPos.y < 0.0f || st.shotPos.y > 1.0f) st.shotLeft = 0.0f;
 }
 
 void FluidSim::update(float dt, const FluidParams& p) {
@@ -505,7 +664,7 @@ void FluidSim::update(float dt, const FluidParams& p) {
 	pass(shEdge, dye.write(), [&](ofShader& s) {
 		s.setUniformTexture("uT", dye.read().getTexture(), 0);
 		s.setUniform2f("texel", dt2);
-		s.setUniform4f("ex", exitsFor(g));
+		s.setUniform4f("ex", p.closedWalls ? glm::vec4(0.0f) : exitsFor(g));
 		s.setUniform1f("w", 0.07f);
 	});
 	dye.swap();
@@ -517,18 +676,36 @@ void FluidSim::update(float dt, const FluidParams& p) {
 
 void FluidSim::render(ofFbo& target, const FluidParams& p) {
 	if (!ready || !target.isAllocated()) return;
-	GLint prevFbo = 0, prevViewport[4];
+	GLint prevFbo = 0, prevViewport[4], blendFunc[4];
 	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
 	glGetIntegerv(GL_VIEWPORT, prevViewport);
+	glGetIntegerv(GL_BLEND_SRC_RGB, &blendFunc[0]);
+	glGetIntegerv(GL_BLEND_DST_RGB, &blendFunc[1]);
+	glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendFunc[2]);
+	glGetIntegerv(GL_BLEND_DST_ALPHA, &blendFunc[3]);
 	const GLboolean blend = glIsEnabled(GL_BLEND);
 	glDisable(GL_BLEND);
 
+	// El resplandor se calcula a resolución de tinta: se ve igual en el visor y en el PNG 6K.
+	const float glowAmount = p.glow > 0.0f ? p.glow * buildGlow(p) : 0.0f;
+	show(target, p, glowAmount);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+	glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+	glBlendFuncSeparate(blendFunc[0], blendFunc[1], blendFunc[2], blendFunc[3]);
+	if (blend) glEnable(GL_BLEND);
+	else glDisable(GL_BLEND);
+}
+
+void FluidSim::show(ofFbo& target, const FluidParams& p, float glowAmount) {
 	const auto& pal = fluidPalettes()[std::clamp(p.palette, 0, int(fluidPalettes().size()) - 1)];
 	// El color principal tiñe ligeramente la sombra de la paleta (c1).
 	const glm::vec3 main(p.mainColor.r, p.mainColor.g, p.mainColor.b);
 	const glm::vec3 c1 = glm::vec3(pal.c1.r, pal.c1.g, pal.c1.b) * 0.5f + main * 0.12f;
+	ofFbo& glowTex = glowLevels.empty() ? look : glowLevels.front();
 	pass(shShow, target, [&](ofShader& s) {
 		s.setUniformTexture("uD", dye.read().getTexture(), 0);
+		s.setUniformTexture("uGlow", glowTex.getTexture(), 1);
 		s.setUniform2f("texel", 1.0f / dyeW, 1.0f / dyeH);
 		s.setUniform2f("dTexel", 1.0f / dyeW, 1.0f / dyeH);
 		s.setUniform3f("bg", p.background.r, p.background.g, p.background.b);
@@ -541,11 +718,52 @@ void FluidSim::render(ofFbo& target, const FluidParams& p) {
 		s.setUniform1f("edge", p.edge);
 		s.setUniform1f("ink", pal.ink);
 		s.setUniform1f("shadow", p.shadow);
+		s.setUniform1f("emissive", pal.emissive);
+		s.setUniform1f("inkGain", p.inkGain);
+		s.setUniform1f("inkRelief", p.inkRelief);
+		s.setUniform1f("glow", glowAmount);
 	});
+}
 
-	glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
-	glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
-	if (blend) glEnable(GL_BLEND);
+float FluidSim::buildGlow(const FluidParams& p) {
+	if (glowLevels.empty()) return 0.0f;
+	// 1. La imagen sin resplandor, a resolución de tinta.
+	show(look, p, 0.0f);
+	// 2. Solo lo que pasa del umbral, a la mitad de tamaño.
+	pass(shGlowPre, glowLevels[0], [&](ofShader& s) {
+		s.setUniformTexture("uT", look.getTexture(), 0);
+		s.setUniform2f("texel", 1.0f / glowLevels[0].getWidth(), 1.0f / glowLevels[0].getHeight());
+		s.setUniform2f("srcTexel", 1.0f / look.getWidth(), 1.0f / look.getHeight());
+		s.setUniform1f("threshold", glm::clamp(p.glowThreshold, 0.0f, 1.0f));
+	});
+	// 3. Cada nivel, la mitad del anterior: cuanto más pequeño, más ancho se ve el halo.
+	for (size_t i = 1; i < glowLevels.size(); ++i) {
+		ofFbo& src = glowLevels[i - 1];
+		pass(shGlowDown, glowLevels[i], [&](ofShader& s) {
+			s.setUniformTexture("uT", src.getTexture(), 0);
+			s.setUniform2f("texel", 1.0f / glowLevels[i].getWidth(), 1.0f / glowLevels[i].getHeight());
+			s.setUniform2f("srcTexel", 1.0f / src.getWidth(), 1.0f / src.getHeight());
+		});
+	}
+	// 4. De abajo arriba, cada nivel suma el siguiente (más pequeño) multiplicado por k.
+	//    k pequeño = halo corto; k = 1 = halo muy ancho. Radio 0..1 -> k 0.25..1.
+	const float k = glm::mix(0.25f, 1.0f, glm::clamp(p.glowRadius, 0.0f, 1.0f));
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE);
+	for (int i = int(glowLevels.size()) - 2; i >= 0; --i) {
+		ofFbo& src = glowLevels[i + 1];
+		pass(shGlowUp, glowLevels[i], [&](ofShader& s) {
+			s.setUniformTexture("uT", src.getTexture(), 0);
+			s.setUniform2f("texel", 1.0f / glowLevels[i].getWidth(), 1.0f / glowLevels[i].getHeight());
+			s.setUniform2f("srcTexel", 1.0f / src.getWidth(), 1.0f / src.getHeight());
+			s.setUniform1f("k", k);
+		});
+	}
+	glDisable(GL_BLEND);
+	// El nivel 0 lleva 1 + k + k² + ...: se divide para que el radio no cambie la intensidad.
+	float sum = 0.0f, w = 1.0f;
+	for (size_t i = 0; i < glowLevels.size(); ++i, w *= k) sum += w;
+	return 1.0f / sum;
 }
 
 }

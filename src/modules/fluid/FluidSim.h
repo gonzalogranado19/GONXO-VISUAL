@@ -20,20 +20,27 @@ constexpr float kPushReference = 600.0f; // empuje que se dibuja como una flecha
 // Posiciones de 0 a 1 dentro del visor: x hacia la derecha, y hacia arriba (como en Blender).
 struct Emitter {
 	enum Type { Point = 0, Line = 1 };
+	enum Mode { Drops = 0, Shots = 1 };
+	enum ColorMode { FixedColor = 0, RandomColor = 1, WheelColor = 2 };
 
 	std::string name = "Emisor 1";
 	int type = Point;
+	int mode = Drops;                // Gotas sueltas o Disparos (chorros que avanzan como un cometa)
 	glm::vec2 a { 0.5f, 0.9f };      // posición (Punto) o inicio (Línea)
 	glm::vec2 b { 0.7f, 0.9f };      // final, solo para Línea
 	float angle = 270.0f;            // dirección de salida en grados (0 = derecha, 90 = arriba, 270 = abajo)
-	float spread = 30.0f;            // apertura del chorro en grados
+	float spread = 30.0f;            // apertura del chorro en grados (360 = cualquier dirección)
 	float push = 120.0f;             // empuje inicial
-	float rate = 1.2f;               // gotas por segundo
-	float dropSize = 3.5f;           // tamaño de gota
+	float rate = 1.2f;               // gotas (o disparos) por segundo
+	float dropSize = 3.5f;           // tamaño de gota (grosor del chorro en Disparos)
 	float sizeVariation = 0.4f;      // 0..1
+	float shotLength = 0.35f;        // segundos que dura cada disparo
+	float scatter = 0.0f;            // zona: 0 = sale del emisor, 1 = de cualquier sitio de la imagen
 	float wanderAmount = 0.0f;       // recorrido: 0 = quieto, 1 = mucho
 	float wanderSpeed = 0.45f;       // velocidad del recorrido
 	ofFloatColor color = ofFloatColor(1.0f, 0.75f, 0.2f); // color de las gotas (estilos con color por gota)
+	int colorMode = FixedColor;      // Fijo, Al azar (tono nuevo cada vez) o Rueda (el tono avanza)
+	float hueStep = 137.5f;          // grados que avanza el tono en modo Rueda
 	bool enabled = true;
 	bool solo = false;
 	uint32_t seed = 1;               // aleatorio propio: único en el proyecto
@@ -47,6 +54,8 @@ float legacyGravityAngle(int direction);
 std::vector<Emitter> defaultEmitters();
 // Emisor nuevo con valores por defecto, apuntando hacia "angle". Para Línea, pos es el centro.
 Emitter makeEmitter(int type, glm::vec2 pos, float angle, float aspect, uint32_t seed);
+// Emisor de disparos ya preparado: chorros de un color nuevo, en cualquier dirección, desde una zona amplia.
+Emitter makeShotEmitter(glm::vec2 pos, float aspect, uint32_t seed);
 
 // Parámetros de la simulación y del aspecto del líquido.
 // Los nombres coinciden con los que se ven en el panel de propiedades.
@@ -59,14 +68,16 @@ struct FluidParams {
 	float curl = 1.5f;
 	float fade = 0.12f;
 
-	// Gravedad: hacia dónde cae el líquido. Sale de la imagen por el borde hacia el que cae.
+	// Gravedad: hacia dónde cae el líquido. Sale de la imagen por el borde hacia el que cae,
+	// salvo con paredes cerradas: entonces choca y resbala por los bordes.
 	float gravityAngle = 270.0f; // grados (270 = abajo)
 	float gravity = 80.0f;       // fuerza
+	bool closedWalls = false;
 
 	// Emisores de líquido
 	std::vector<Emitter> emitters = defaultEmitters();
 
-	// Superficie
+	// Superficie (estilos de líquido)
 	float shine = 1.2f;
 	float relief = 12.0f;
 	float edge = 0.22f;
@@ -75,19 +86,34 @@ struct FluidParams {
 	ofFloatColor mainColor = ofFloatColor(0.788f, 0.541f, 0.114f);
 	ofFloatColor background = ofFloatColor(0.043f, 0.035f, 0.024f);
 
+	// Superficie del estilo «Tinta luminosa»
+	float inkGain = 1.0f;     // intensidad: cuánto brilla la tinta
+	float inkRelief = 0.5f;   // relieve suave
+
+	// Resplandor, como el Glow de After Effects (todos los estilos)
+	float glow = 0.0f;           // intensidad (0 = sin resplandor)
+	float glowRadius = 0.6f;     // radio 0..1
+	float glowThreshold = 0.35f; // umbral 0..1: solo brilla lo que pasa de aquí
+
 	uint32_t seed = 1;
-	int quality = 1;        // 0 normal, 1 alta, 2 máxima
+	int quality = 1;        // 0 normal, 1 alta, 2 máxima, 3 ultra
 };
 
 struct FluidPalette {
 	std::string name;
 	ofFloatColor c1, c2, c3, bg;
 	float metal;
-	float ink;   // 1 = usa el color de cada gota (iridiscente)
-	float sat;   // saturación de los colores de las gotas
+	float ink;      // 1 = usa el color de cada gota (iridiscente)
+	float sat;      // saturación de los colores de las gotas
+	float emissive; // 1 = tinta luminosa: el color de las gotas brilla tal cual
+	float glow;     // resplandor que pone el estilo al elegirlo
 };
 
 const std::vector<FluidPalette>& fluidPalettes();
+
+// Ejemplo «Tinta y disparos»: tinta luminosa, un emisor de disparos y paredes cerradas,
+// parecido al vídeo de referencia de Gonzalo. aspect = ancho / alto de la salida.
+FluidParams inkShotsExample(float aspect);
 
 // Simulación de fluidos 2D en la GPU (Navier-Stokes, "stable fluids").
 // La física se calcula a baja resolución; render() dibuja a cualquier tamaño.
@@ -119,6 +145,11 @@ private:
 	struct EmitterState {
 		std::mt19937 rng;
 		float timer = 0, phase = 0;
+		float hue = -1.0f;            // tono actual en modo Rueda (-1 = aún no empezó)
+		// Disparo en curso: la fuente avanza y deja un chorro de tinta.
+		float shotLeft = 0, shotPush = 0, shotRadius = 0;
+		glm::vec2 shotPos { 0.0f }, shotDir { 0.0f };
+		ofFloatColor shotColor;
 		float rnd() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng); }
 	};
 
@@ -126,13 +157,23 @@ private:
 	void allocate(ofFbo& f, int w, int h);
 	void clear(ofFbo& f);
 	void pass(ofShader& sh, ofFbo& target, const std::function<void(ofShader&)>& uniforms);
-	void splat(float x, float y, float vx, float vy, const ofFloatColor& col, float amount, float radius);
+	// replaceVel: la velocidad se fija (chorro constante) en vez de sumarse.
+	void splat(float x, float y, float vx, float vy, const ofFloatColor& col, float amount, float radius, bool replaceVel = false);
 	void emit(float dt, const FluidParams& p);
+	glm::vec2 spawnPos(const Emitter& e, EmitterState& st);
+	ofFloatColor pickColor(const Emitter& e, EmitterState& st, const FluidPalette& pal);
 	void spawnDrop(const Emitter& e, EmitterState& st, const FluidPalette& pal);
+	void startShot(const Emitter& e, EmitterState& st, const FluidPalette& pal);
+	void advanceShot(EmitterState& st, float dt);
+	void show(ofFbo& target, const FluidParams& p, float glowAmount);
+	float buildGlow(const FluidParams& p); // devuelve el factor que normaliza el resplandor
 
 	ofShader shSplat, shAdvect, shDiv, shCurl, shVort, shForce, shPressure, shGrad, shScale, shEdge, shShow;
+	ofShader shGlowPre, shGlowDown, shGlowUp;
 	Pair vel, dye, pres;
 	ofFbo divergence, curlTex;
+	ofFbo look;                   // la imagen a resolución de tinta, de donde sale el resplandor
+	std::vector<ofFbo> glowLevels; // mitad, cuarto, octavo... de la tinta
 	GLuint vao = 0, vbo = 0;
 	int simW = 0, simH = 0, dyeW = 0, dyeH = 0;
 	bool ready = false;

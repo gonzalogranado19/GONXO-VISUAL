@@ -22,7 +22,8 @@ public:
 	// Opciones del menú «Añadir». pos: dónde se crea, en coordenadas del visor (0..1).
 	bool addMenuItems(FluidParams& f, glm::vec2 pos, float aspect);
 
-	bool add(FluidParams& f, int type, glm::vec2 pos, float aspect);
+	// shots = emisor de disparos ya preparado (ver makeShotEmitter).
+	bool add(FluidParams& f, int type, glm::vec2 pos, float aspect, bool shots = false);
 	bool duplicateSelected(FluidParams& f);
 	bool deleteSelected(FluidParams& f);
 	bool hideSelected(FluidParams& f);

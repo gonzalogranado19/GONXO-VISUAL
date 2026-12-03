@@ -26,7 +26,7 @@ private:
 	void buildDefaultLayout(ImGuiID dockspace);
 
 	// Acciones
-	void newProject();
+	void newProject(bool inkShotsExample = false); // true = desde el ejemplo «Tinta y disparos»
 	void openProject();
 	void saveProject(bool saveAs);
 	void exportFrame();
