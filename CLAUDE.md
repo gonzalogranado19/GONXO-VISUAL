@@ -62,7 +62,6 @@ Fase 1 Base y fluidos (render 6K) → Fase 2 Luz y sonido (ambilight, nodo Audio
 Estado: **0.1.0** = ventana, visor, fluido, exportación PNG, proyectos (compila en el PC de Gonzalo).
 v0.2 – emisores en el visor (`docs/plan-v0.2.md`): hecha en la rama `feature/emisores`, pendiente de unir a main.
 v0.3 – tinta y disparos (`docs/plan-v0.3.md`): hecha en la rama `feature/tinta-disparos`.
-**Siguiente: v0.4 – editor de nodos**, ver `docs/plan-v0.4.md` (rama `feature/editor-nodos`): panel Nodos como
+v0.4 – editor de nodos (`docs/plan-v0.4.md`): hecha en la rama `feature/editor-nodos` (formato 4). Panel Nodos como
 Blender; osciladores y otros nodos de control mueven cualquier parámetro del fluido o de un emisor.
-Gonzalo eligió los nodos antes que la línea de tiempo.
-Después: v0.5 línea de tiempo con keyframes, y render de secuencia/vídeo 6K.
+**Siguiente: v0.5 – línea de tiempo con keyframes** (falta su plan), y render de secuencia/vídeo 6K.
