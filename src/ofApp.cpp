@@ -302,9 +302,9 @@ void ofApp::drawProperties() {
 	}
 
 	if (ImGui::CollapsingHeader("Gravedad", ImGuiTreeNodeFlags_DefaultOpen)) {
-		changed |= gv::angleDial("Ángulo", f.gravityAngle);
-		help("Hacia dónde cae el líquido: 270° abajo, 90° arriba, 0° derecha, 180° izquierda. "
-		     "El líquido desaparece por el borde hacia el que cae.");
+		changed |= gv::angleDial("Ángulo", f.gravityAngle,
+			"Hacia dónde cae el líquido: 270° abajo, 90° arriba, 0° derecha, 180° izquierda. "
+			"El líquido desaparece por el borde hacia el que cae.");
 		changed |= ImGui::SliderFloat("Fuerza", &f.gravity, 0.0f, 300.0f, "%.0f");
 		help("Lo rápido que cae. 0 = flota.");
 	}

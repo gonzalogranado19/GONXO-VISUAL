@@ -5,6 +5,25 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 
 ## [Sin publicar]
 
+### Añadido
+- Emisores en el visor (v0.2): cada emisor es un Punto o una Línea que se coloca y se mueve en la imagen,
+  como un objeto en Blender. Mayús+A añade, clic selecciona, arrastrar o G mueve, Mayús+D duplica,
+  X/Supr borra, H/Alt+H oculta y muestra.
+- Cada emisor tiene su dirección, apertura, empuje, gotas por segundo, tamaño de gota, variación de tamaño,
+  recorrido, velocidad del recorrido y color. La flecha del visor marca dirección y empuje y se puede arrastrar.
+- Lista de emisores en el panel Propiedades, como el Outliner: nombre (doble clic para renombrar),
+  ojo de visibilidad y solo.
+- Gravedad con dial de ángulo y fuerza: el líquido sale por el borde hacia el que cae.
+- Deshacer y rehacer (Ctrl+Z / Ctrl+Mayús+Z) y menú Editar.
+- Botón «Overlays» en el visor (Mayús+Alt+Z) para ver el resultado sin los gizmos.
+  Los gizmos nunca salen en el PNG exportado.
+
+### Cambiado
+- Los emisores sustituyen a «Fuentes de líquido» (número de fuentes, dirección, ritmo, tamaño, empuje y
+  recorrido globales).
+- Formato de proyecto 2. Los proyectos de la 0.1.0 se abren y se convierten solos: cada fuente pasa a ser
+  un emisor Punto en el mismo borde y la dirección pasa a ser el ángulo de la gravedad.
+
 ## [0.1.0] - 2026-12-02
 
 ### Añadido

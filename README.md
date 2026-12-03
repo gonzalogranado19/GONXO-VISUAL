@@ -35,6 +35,19 @@ o `compilar.bat` una vez), elegir **Release** y **x64** y pulsar F5.
 | Espacio | Pausa / continuar |
 | R | Reiniciar la simulación |
 | Ctrl+N / Ctrl+O / Ctrl+S | Nuevo / abrir / guardar proyecto (`.gonxo`) |
+| Ctrl+Z / Ctrl+Mayús+Z | Deshacer / rehacer |
+
+Emisores (con el ratón sobre el visor, como en Blender):
+
+| Tecla | Acción |
+| --- | --- |
+| Mayús+A | Añadir emisor (Punto o Línea) donde está el ratón |
+| Clic / arrastrar | Seleccionar / mover. Arrastra la punta de la flecha para cambiar dirección y empuje (Ctrl: pasos de 15°) |
+| G | Mover con el ratón (clic o Intro confirma, clic derecho o Esc cancela) |
+| Mayús+D | Duplicar y mover |
+| X o Supr | Borrar |
+| H / Alt+H | Ocultar / mostrar ocultos |
+| Mayús+Alt+Z | Mostrar u ocultar los gizmos (botón «Overlays») |
 
 Los paneles se pueden arrastrar y acoplar donde quieras; la distribución se recuerda.
 Los PNG exportados se guardan en `bin\data\renders`.

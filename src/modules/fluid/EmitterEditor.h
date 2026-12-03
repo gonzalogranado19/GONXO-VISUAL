@@ -6,8 +6,8 @@
 namespace gv {
 
 // Dial para elegir un ángulo en grados (0 = derecha, 90 = arriba), con su casilla numérica al lado.
-// Arrastrar el dial gira el ángulo; Ctrl lo ajusta en pasos de 15°.
-bool angleDial(const char* label, float& degrees);
+// Arrastrar el dial gira el ángulo; Ctrl lo ajusta en pasos de 15°. helpText: texto de la ayuda (?).
+bool angleDial(const char* label, float& degrees, const char* helpText = nullptr);
 
 // Edición de emisores al estilo Blender: gizmos y atajos en el visor, lista y propiedades en el panel.
 // No guarda estados para deshacer: avisa de los cambios y ofApp guarda el estado al soltar el ratón.

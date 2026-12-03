@@ -493,7 +493,7 @@ void EmitterEditor::reset(const FluidParams& f) {
 }
 
 //--------------------------------------------------------------
-bool angleDial(const char* label, float& degrees) {
+bool angleDial(const char* label, float& degrees, const char* helpText) {
 	ImGui::PushID(label);
 	ImGuiIO& io = ImGui::GetIO();
 	const float h = ImGui::GetFrameHeight();
@@ -532,11 +532,24 @@ bool angleDial(const char* label, float& degrees) {
 
 	// Casilla numérica al lado, centrada en altura con el dial.
 	ImGui::SameLine();
-	ImGui::SetCursorPosY(ImGui::GetCursorPosY() + r - h * 0.5f);
+	const float y = ImGui::GetCursorPosY() + r - h * 0.5f;
+	ImGui::SetCursorPosY(y);
 	float v = degrees;
 	if (ImGui::DragFloat(label, &v, 1.0f, 0.0f, 360.0f, "%.0f°", ImGuiSliderFlags_WrapAround)) {
 		degrees = wrap360(v);
 		changed = true;
+	}
+	if (helpText) {
+		// A la altura de la casilla, no del dial.
+		ImGui::SameLine();
+		ImGui::SetCursorPosY(y + ImGui::GetStyle().FramePadding.y);
+		ImGui::TextDisabled("(?)");
+		if (ImGui::BeginItemTooltip()) {
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+			ImGui::TextUnformatted(helpText);
+			ImGui::PopTextWrapPos();
+			ImGui::EndTooltip();
+		}
 	}
 	ImGui::PopID();
 	return changed;
@@ -550,9 +563,10 @@ bool EmitterEditor::panel(FluidParams& f, float aspect) {
 
 	// Lista de emisores, como el Outliner: nombre (doble clic para renombrar), ojo y solo.
 	const float row = ImGui::GetFrameHeight();
+	const float rowH = row + ImGui::GetStyle().CellPadding.y * 2.0f;
 	const int rows = std::clamp(int(f.emitters.size()), 3, 8);
 	const ImGuiTableFlags flags = ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY;
-	if (ImGui::BeginTable("lista_emisores", 3, flags, ImVec2(0.0f, (row + 2.0f) * (rows + 1) + 4.0f))) {
+	if (ImGui::BeginTable("lista_emisores", 3, flags, ImVec2(0.0f, rowH * (rows + 1) + 6.0f))) {
 		ImGui::TableSetupScrollFreeze(0, 1);
 		ImGui::TableSetupColumn("Emisor", ImGuiTableColumnFlags_WidthStretch);
 		ImGui::TableSetupColumn("Ver", ImGuiTableColumnFlags_WidthFixed, row);
@@ -675,9 +689,9 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		help("X, Y dentro de la imagen. 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor (o G).");
 	}
 
-	changed |= angleDial("Dirección", e.angle);
-	help("Hacia dónde salen las gotas: 0° derecha, 90° arriba, 180° izquierda, 270° abajo. "
-	     "En el visor, arrastra la punta de la flecha (Ctrl: pasos de 15°).");
+	changed |= angleDial("Dirección", e.angle,
+		"Hacia dónde salen las gotas: 0° derecha, 90° arriba, 180° izquierda, 270° abajo. "
+		"En el visor, arrastra la punta de la flecha (Ctrl: pasos de 15°).");
 	changed |= ImGui::SliderFloat("Apertura", &e.spread, 0.0f, 180.0f, "%.0f°", keep);
 	help("Ancho del chorro. 0° = todas las gotas en la misma dirección.");
 	changed |= ImGui::SliderFloat("Empuje", &e.push, 0.0f, kPushReference, "%.0f");
