@@ -66,7 +66,10 @@ Todo con deshacer (Ctrl+Z / Ctrl+Mayús+Z): pila de estados del proyecto, guarda
 6. Ctrl+Z deshace mover, borrar y cambiar valores.
 7. Exportar PNG 6K sigue funcionando y no muestra los gizmos.
 
-## Después (v0.3 / v0.4)
+## Después
 
-- v0.3: línea de tiempo con keyframes (tecla I) sobre las propiedades de los emisores y del material.
+Orden cambiado el 2026-12-03 tras ver el vídeo de referencia:
+
+- v0.3: tinta y disparos (ver `plan-v0.3.md`).
 - v0.4: editor de nodos; los emisores pasan a ser nodos, sin romper los proyectos de la v0.2.
+- v0.5: línea de tiempo con keyframes (tecla I) sobre las propiedades de los emisores y del material.
