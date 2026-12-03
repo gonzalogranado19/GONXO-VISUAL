@@ -1,4 +1,6 @@
 #include "EmitterEditor.h"
+#include "FluidNodes.h"
+#include "core/Ui.h"
 #include "imgui_stdlib.h"
 
 #include <algorithm>
@@ -79,23 +81,14 @@ std::string nextName(const FluidParams& f) {
 	}
 }
 
-// Ayuda (?) al lado de un control, como los tooltips de Blender.
-void help(const char* text) {
-	ImGui::SameLine();
-	ImGui::TextDisabled("(?)");
-	if (ImGui::BeginItemTooltip()) {
-		ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
-		ImGui::TextUnformatted(text);
-		ImGui::PopTextWrapPos();
-		ImGui::EndTooltip();
-	}
-}
-
-void tooltip(const char* text) {
-	if (ImGui::BeginItemTooltip()) {
-		ImGui::TextUnformatted(text);
-		ImGui::EndTooltip();
-	}
+// Deslizador de un parámetro del emisor: morado y con el valor de este momento si lo mueve un nodo.
+bool paramSlider(bool isDriven, float liveValue, const char* label, float* v, float min, float max, const char* fmt, ImGuiSliderFlags flags) {
+	if (!isDriven) return ImGui::SliderFloat(label, v, min, max, fmt, flags);
+	float shownValue = liveValue;
+	beginDriven();
+	ImGui::SliderFloat(label, &shownValue, min, max, fmt, flags);
+	endDriven();
+	return false;
 }
 
 // Ojo de visibilidad, como en el Outliner de Blender.
@@ -125,13 +118,6 @@ bool eyeToggle(const char* id, bool& visible) {
 	}
 	tooltip(visible ? "Visible: suelta líquido (H oculta)" : "Oculto (Alt+H muestra todos)");
 	return pressed;
-}
-
-bool colorEdit(const char* label, ofFloatColor& c) {
-	float v[3] = { c.r, c.g, c.b };
-	if (!ImGui::ColorEdit3(label, v)) return false;
-	c.set(v[0], v[1], v[2]);
-	return true;
 }
 
 // Nombre para una copia, como Blender: "Emisor 1" -> "Emisor 1.001".
@@ -186,8 +172,8 @@ glm::vec2 EmitterEditor::arrowTip(const Emitter& e) const {
 //--------------------------------------------------------------
 EmitterEditor::Hit EmitterEditor::hitTest(const FluidParams& f, const glm::vec2& m) const {
 	auto test = [&](int i) {
-		const Emitter& e = f.emitters[i];
-		if (!e.enabled) return Drag::None;
+		if (!f.emitters[i].enabled) return Drag::None;
+		const Emitter& e = shown(f.emitters[i]); // donde se dibuja ahora
 		if (glm::distance(m, arrowTip(e)) < 9.0f) return Drag::Arrow;
 		if (e.type == Emitter::Line) {
 			const glm::vec2 pa = toScreen(e.a), pb = toScreen(e.b);
@@ -348,7 +334,7 @@ bool EmitterEditor::viewer(FluidParams& f, const ImVec2& imageMin, const ImVec2&
 			break;
 		case Drag::Arrow: {
 			// La punta de la flecha marca dirección y empuje. Ctrl: ángulo en pasos de 15°.
-			glm::vec2 v = mouse - center(e);
+			glm::vec2 v = mouse - center(shown(e));
 			v.y = -v.y;
 			const float len = glm::length(v);
 			if (len > 2.0f) {
@@ -403,19 +389,20 @@ bool EmitterEditor::viewer(FluidParams& f, const ImVec2& imageMin, const ImVec2&
 		ImDrawList* dl = ImGui::GetWindowDrawList();
 		const ImVec2 imageMax(imageMin.x + viewSize.x, imageMin.y + viewSize.y);
 		dl->PushClipRect(imageMin, imageMax, true);
+		// Atenuados: los que no sueltan líquido (otro está en Solo, o su nodo no está conectado al Fluido).
 		bool anySolo = false, anyVisible = false;
 		for (const auto& e : f.emitters) {
-			anySolo |= e.enabled && e.solo;
+			anySolo |= e.enabled && connected(e) && e.solo;
 			anyVisible |= e.enabled;
 		}
 		for (int i = 0; i < int(f.emitters.size()); ++i) {
 			const Emitter& e = f.emitters[i];
 			if (i == selected || !e.enabled) continue;
-			drawEmitter(dl, e, false, hot.index == i, anySolo && !e.solo);
+			drawEmitter(dl, shown(e), false, hot.index == i, (anySolo && !e.solo) || !connected(e));
 		}
 		if (hasSelection(f) && f.emitters[selected].enabled) {
 			const Emitter& e = f.emitters[selected];
-			drawEmitter(dl, e, true, false, anySolo && !e.solo);
+			drawEmitter(dl, shown(e), true, false, (anySolo && !e.solo) || !connected(e));
 		}
 		if (!anyVisible) {
 			const char* hint = "Mayús+A: añadir emisor";
@@ -460,22 +447,65 @@ bool EmitterEditor::add(FluidParams& f, int type, glm::vec2 pos, float aspect, b
 
 bool EmitterEditor::duplicateSelected(FluidParams& f) {
 	if (!hasSelection(f)) return false;
-	Emitter e = f.emitters[selected];
-	e.name = copyName(f, e.name);
-	e.seed = nextSeed(f);
-	e.enabled = true;
-	f.emitters.push_back(e);
-	selected = int(f.emitters.size()) - 1;
-	renaming = -1;
-	return true;
+	return duplicate(f, f.emitters[selected].seed) != 0;
 }
 
 bool EmitterEditor::deleteSelected(FluidParams& f) {
 	if (!hasSelection(f)) return false;
-	f.emitters.erase(f.emitters.begin() + selected);
-	selected = -1;
-	renaming = -1;
-	return true;
+	return remove(f, f.emitters[selected].seed);
+}
+
+void EmitterEditor::select(const FluidParams& f, uint32_t seed) {
+	for (int i = 0; i < int(f.emitters.size()); ++i) {
+		if (f.emitters[i].seed == seed && i != selected) {
+			selected = i;
+			grabbing = false;
+			drag = Drag::None;
+			renaming = -1;
+		}
+	}
+}
+
+bool EmitterEditor::remove(FluidParams& f, uint32_t seed) {
+	for (int i = 0; i < int(f.emitters.size()); ++i) {
+		if (f.emitters[i].seed != seed) continue;
+		f.emitters.erase(f.emitters.begin() + i);
+		if (selected == i) selected = -1;
+		else if (selected > i) --selected;
+		grabbing = false;
+		drag = Drag::None;
+		renaming = -1;
+		return true;
+	}
+	return false;
+}
+
+uint32_t EmitterEditor::duplicate(FluidParams& f, uint32_t seed) {
+	for (const auto& src : f.emitters) {
+		if (src.seed != seed) continue;
+		Emitter e = src;
+		e.name = copyName(f, e.name);
+		e.seed = nextSeed(f);
+		e.enabled = true;
+		f.emitters.push_back(e);
+		selected = int(f.emitters.size()) - 1;
+		renaming = -1;
+		return e.seed;
+	}
+	return 0;
+}
+
+const Emitter& EmitterEditor::shown(const Emitter& e) const {
+	const Emitter* now = drive ? drive->emitter(e.seed) : nullptr;
+	return now ? *now : e;
+}
+
+bool EmitterEditor::connected(const Emitter& e) const {
+	return !drive || drive->isActive(e.seed);
+}
+
+bool EmitterEditor::driven(const Emitter& e, const char* key) const {
+	return drive && drive->isDriven(e.seed, key);
 }
 
 bool EmitterEditor::hideSelected(FluidParams& f) {
@@ -604,7 +634,7 @@ bool EmitterEditor::panel(FluidParams& f, float aspect) {
 				}
 			} else {
 				if (!e.enabled) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-				const std::string label = std::string(e.type == Emitter::Line ? "/  " : "o  ") + e.name;
+				const std::string label = std::string(e.type == Emitter::Line ? "/  " : "o  ") + e.name + (connected(e) ? "" : "  (sin conectar)");
 				if (ImGui::Selectable(label.c_str(), selected == i, ImGuiSelectableFlags_AllowDoubleClick)) {
 					selected = i;
 					grabbing = false;
@@ -614,7 +644,8 @@ bool EmitterEditor::panel(FluidParams& f, float aspect) {
 					}
 				}
 				if (!e.enabled) ImGui::PopStyleColor();
-				tooltip("Clic: seleccionar · Doble clic: cambiar el nombre");
+				tooltip(connected(e) ? "Clic: seleccionar · Doble clic: cambiar el nombre"
+				                  : "Su nodo no está conectado a Fluido › Emisores (panel Nodos): no suelta líquido.");
 			}
 			ImGui::TableSetColumnIndex(1);
 			if (eyeToggle("##ver", e.enabled)) {
@@ -692,12 +723,47 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		"Disparos: cada cierto tiempo lanza un chorro rápido que avanza como un cometa.");
 	const bool shots = e.mode == Emitter::Shots;
 
+	// Lo que mueve un nodo se ve en morado con el valor de este momento (now) y no se edita a mano.
+	const Emitter& now = shown(e);
 	const ImGuiSliderFlags keep = ImGuiSliderFlags_AlwaysClamp; // sin salirse del rango
+	const bool posDriven = driven(e, "x") || driven(e, "y");
 	if (e.type == Emitter::Line) {
-		changed |= ImGui::DragFloat2("Inicio", &e.a.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
-		help("Extremo de la línea (X, Y). 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor.");
-		changed |= ImGui::DragFloat2("Final", &e.b.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
-		help("El otro extremo de la línea.");
+		if (posDriven) {
+			glm::vec2 a = now.a, b = now.b;
+			beginDriven();
+			ImGui::DragFloat2("Inicio", &a.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
+			endDriven();
+			beginDriven();
+			ImGui::DragFloat2("Final", &b.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
+			endDriven();
+		} else {
+			changed |= ImGui::DragFloat2("Inicio", &e.a.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
+			help("Extremo de la línea (X, Y). 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor.");
+			changed |= ImGui::DragFloat2("Final", &e.b.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
+			help("El otro extremo de la línea.");
+		}
+	} else if (posDriven) {
+		// X e Y por separado: la que mueve un nodo, en morado; la otra se sigue editando a mano.
+		const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+		const float w = (ImGui::CalcItemWidth() - spacing) * 0.5f;
+		ImGui::PushID("posicion");
+		for (int i = 0; i < 2; ++i) {
+			if (i) ImGui::SameLine(0.0f, spacing);
+			ImGui::SetNextItemWidth(w);
+			const char* id = i ? "##y" : "##x";
+			if (driven(e, i ? "y" : "x")) {
+				float v = now.a[i];
+				beginDriven();
+				ImGui::DragFloat(id, &v, 0.002f, 0.0f, 1.0f, "%.3f", keep);
+				endDriven();
+			} else if (ImGui::DragFloat(id, &e.a[i], 0.002f, 0.0f, 1.0f, "%.3f", keep)) {
+				e.b[i] = e.a[i];
+				changed = true;
+			}
+		}
+		ImGui::SameLine(0.0f, spacing);
+		ImGui::TextUnformatted("Posición");
+		ImGui::PopID();
 	} else {
 		if (ImGui::DragFloat2("Posición", &e.a.x, 0.002f, 0.0f, 1.0f, "%.3f", keep)) {
 			e.b = e.a;
@@ -706,41 +772,55 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		help("X, Y dentro de la imagen. 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor (o G).");
 	}
 
-	changed |= angleDial("Dirección", e.angle,
-		"Hacia dónde salen las gotas: 0° derecha, 90° arriba, 180° izquierda, 270° abajo. "
-		"En el visor, arrastra la punta de la flecha (Ctrl: pasos de 15°).");
-	changed |= ImGui::SliderFloat("Apertura", &e.spread, 0.0f, 360.0f, "%.0f°", keep);
+	const char* dirHelp = "Hacia dónde salen las gotas: 0° derecha, 90° arriba, 180° izquierda, 270° abajo. "
+		"En el visor, arrastra la punta de la flecha (Ctrl: pasos de 15°).";
+	if (driven(e, "angle")) {
+		float a = now.angle;
+		beginDriven();
+		angleDial("Dirección", a, dirHelp);
+		endDriven();
+	} else {
+		changed |= angleDial("Dirección", e.angle, dirHelp);
+	}
+	changed |= paramSlider(driven(e, "spread"), now.spread, "Apertura", &e.spread, 0.0f, 360.0f, "%.0f°", keep);
 	help("Ancho del chorro. 0° = todas en la misma dirección; 360° = en cualquier dirección.");
-	changed |= ImGui::SliderFloat("Empuje", &e.push, 0.0f, kPushReference, "%.0f");
+	changed |= paramSlider(driven(e, "push"), now.push, "Empuje", &e.push, 0.0f, kPushReference, "%.0f", ImGuiSliderFlags_None);
 	help(shots ? "Velocidad de cada disparo. Es la longitud de la flecha en el visor."
 	           : "Fuerza con la que salen las gotas. Es la longitud de la flecha en el visor.");
 	if (shots) {
-		changed |= ImGui::SliderFloat("Disparos por seg.", &e.rate, 0.1f, 10.0f, "%.2f", ImGuiSliderFlags_Logarithmic | keep);
+		changed |= paramSlider(driven(e, "rate"), now.rate, "Disparos por seg.", &e.rate, 0.1f, 10.0f, "%.2f", ImGuiSliderFlags_Logarithmic | keep);
 		help("Cuántos disparos lanza cada segundo, de media (con algo de variación al azar).");
-		changed |= ImGui::SliderFloat("Duración", &e.shotLength, 0.05f, 2.0f, "%.2f s", keep);
+		changed |= paramSlider(driven(e, "shotLength"), now.shotLength, "Duración", &e.shotLength, 0.05f, 2.0f, "%.2f s", keep);
 		help("Cuánto dura cada disparo. Más largo = cometa más larga.");
-		changed |= ImGui::SliderFloat("Grosor", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
+		changed |= paramSlider(driven(e, "dropSize"), now.dropSize, "Grosor", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
 		help("Grosor del chorro. Es el círculo que se ve alrededor del emisor punto.");
-		changed |= ImGui::SliderFloat("Variación grosor", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
+		changed |= paramSlider(driven(e, "sizeVariation"), now.sizeVariation, "Variación grosor", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
 		help("0 = todos los disparos iguales; 1 = unos mucho más gruesos que otros.");
 	} else {
-		changed |= ImGui::SliderFloat("Gotas por segundo", &e.rate, 0.1f, 30.0f, "%.1f", ImGuiSliderFlags_Logarithmic | keep);
+		changed |= paramSlider(driven(e, "rate"), now.rate, "Gotas por segundo", &e.rate, 0.1f, 30.0f, "%.1f", ImGuiSliderFlags_Logarithmic | keep);
 		help("Cuántas gotas suelta el emisor cada segundo.");
-		changed |= ImGui::SliderFloat("Tamaño de gota", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
+		changed |= paramSlider(driven(e, "dropSize"), now.dropSize, "Tamaño de gota", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
 		help("Es el círculo que se ve alrededor del emisor punto.");
-		changed |= ImGui::SliderFloat("Variación tamaño", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
+		changed |= paramSlider(driven(e, "sizeVariation"), now.sizeVariation, "Variación tamaño", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
 		help("0 = todas las gotas iguales; 1 = unas mucho más grandes que otras.");
 	}
-	changed |= ImGui::SliderFloat("Zona", &e.scatter, 0.0f, 1.0f, "%.2f", keep);
+	changed |= paramSlider(driven(e, "scatter"), now.scatter, "Zona", &e.scatter, 0.0f, 1.0f, "%.2f", keep);
 	help("De dónde sale cada gota o disparo. 0 = del emisor; 1 = de cualquier sitio de la imagen "
 		"(con el emisor en el centro). Es el óvalo fino del visor.");
-	changed |= ImGui::SliderFloat("Recorrido", &e.wanderAmount, 0.0f, 1.0f, "%.2f", keep);
+	changed |= paramSlider(driven(e, "wanderAmount"), now.wanderAmount, "Recorrido", &e.wanderAmount, 0.0f, 1.0f, "%.2f", keep);
 	help(e.type == Emitter::Line
 		? "0 = gotas por toda la línea. Más alto = salen de un punto que va y viene de punta a punta."
 		: "Cuánto se balancea el punto de lado a lado (la línea fina del visor).");
-	changed |= ImGui::SliderFloat("Vel. recorrido", &e.wanderSpeed, 0.0f, 5.0f, "%.2f", keep);
+	changed |= paramSlider(driven(e, "wanderSpeed"), now.wanderSpeed, "Vel. recorrido", &e.wanderSpeed, 0.0f, 5.0f, "%.2f", keep);
 	help("Lo rápido que va y viene el recorrido.");
-	changed |= colorEdit("Color", e.color);
+	if (driven(e, "color")) {
+		ofFloatColor c = now.color;
+		beginDriven();
+		colorEdit("Color", c);
+		endDriven();
+	} else {
+		changed |= colorEdit("Color", e.color);
+	}
 	help("Color de las gotas. Se nota en los estilos que tiñen cada gota (Iridiscente, Perla, Tinta luminosa). "
 		"Con «Al azar» o «Rueda» cambia el tono, pero se mantienen la saturación y el brillo de este color.");
 	const char* colorModes[] = { "Fijo", "Al azar", "Rueda" };
@@ -748,7 +828,7 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 	help("Fijo: siempre este color.\nAl azar: un tono nuevo en cada gota o disparo.\n"
 		"Rueda: el tono avanza un paso cada vez, dando la vuelta a la rueda de color.");
 	if (e.colorMode == Emitter::WheelColor) {
-		changed |= ImGui::SliderFloat("Paso de color", &e.hueStep, 0.0f, 360.0f, "%.0f°", keep);
+		changed |= paramSlider(driven(e, "hueStep"), now.hueStep, "Paso de color", &e.hueStep, 0.0f, 360.0f, "%.0f°", keep);
 		help("Cuánto gira el tono cada vez. 137° reparte bien los colores; 10° hace un degradado lento.");
 	}
 

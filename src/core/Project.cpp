@@ -1,5 +1,6 @@
 #include "Project.h"
 #include "Version.h"
+#include "modules/fluid/FluidNodes.h"
 
 #include <algorithm>
 #include <set>
@@ -100,6 +101,7 @@ ofJson projectToJson(const ProjectData& d) {
 		{ "glow", f.glow }, { "glowRadius", f.glowRadius }, { "glowThreshold", f.glowThreshold },
 		{ "seed", f.seed }, { "quality", f.quality },
 	};
+	j["graph"] = graphToJson(d.graph);
 	return j;
 }
 
@@ -178,6 +180,10 @@ bool loadProject(const std::string& path, ProjectData& d, std::string& error) {
 				makeSeedsUnique(f.emitters);
 			}
 		}
+		// Formato 4 (v0.4): nodos. Sin ellos (formatos 1-3) se crean Fluido, Salida y un Emisor por emisor,
+		// todo conectado: el proyecto se ve igual que antes.
+		if (j.contains("graph")) out.graph = graphFromJson(j["graph"]);
+		syncFluidGraph(out.graph, out.fluid);
 		d = out;
 	} catch (const std::exception& e) {
 		error = std::string("El proyecto tiene datos que no se entienden: ") + e.what();

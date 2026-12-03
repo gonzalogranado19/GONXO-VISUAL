@@ -5,6 +5,8 @@
 
 namespace gv {
 
+struct FluidDrive;
+
 // Dial para elegir un ángulo en grados (0 = derecha, 90 = arriba), con su casilla numérica al lado.
 // Arrastrar el dial gira el ángulo; Ctrl lo ajusta en pasos de 15°. helpText: texto de la ayuda (?).
 bool angleDial(const char* label, float& degrees, const char* helpText = nullptr);
@@ -30,12 +32,25 @@ public:
 	bool revealAll(FluidParams& f);
 	bool hasSelection(const FluidParams& f) const { return selected >= 0 && selected < int(f.emitters.size()); }
 
+	// Por semilla (desde el editor de nodos).
+	void select(const FluidParams& f, uint32_t seed);
+	bool remove(FluidParams& f, uint32_t seed);
+	uint32_t duplicate(FluidParams& f, uint32_t seed); // devuelve la semilla de la copia (0 si no existe)
+
+	// Resultado de los nodos en este fotograma: los gizmos se dibujan donde está cada emisor ahora y los
+	// parámetros movidos por un cable se ven en morado. nullptr = sin nodos.
+	void setDrive(const FluidDrive* d) { drive = d; }
+
 	// true mientras se arrastra algo o se mueve con G: el deshacer espera a que termine.
 	bool busy() const { return grabbing || drag != Drag::None; }
 	// Tras abrir, deshacer o crear un proyecto: la selección y las ediciones en curso dejan de valer.
 	void reset(const FluidParams& f);
 
 private:
+	const Emitter& shown(const Emitter& e) const;   // el emisor como está ahora (movido por los nodos)
+	bool connected(const Emitter& e) const;         // conectado al nodo Fluido
+	bool driven(const Emitter& e, const char* key) const;
+
 	enum class Drag { None, Body, HandleA, HandleB, Arrow };
 	struct Hit {
 		int index = -1;
@@ -65,6 +80,7 @@ private:
 	glm::vec2 addPos { 0.5f };
 	int renaming = -1;
 	bool renameFocus = false;
+	const FluidDrive* drive = nullptr;
 };
 
 }

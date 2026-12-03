@@ -1,5 +1,7 @@
 #include "ofApp.h"
+#include "core/Ui.h"
 #include "core/Version.h"
+#include "core/nodes/CoreNodes.h"
 #include "imgui_internal.h"
 
 #include <algorithm>
@@ -8,8 +10,11 @@
 namespace {
 
 const char* kViewer = "Visor";
+const char* kNodes = "Nodos";
 const char* kProps = "Propiedades";
 const char* kInfo = "Información";
+
+using gv::help;
 
 struct OutputPreset {
 	const char* label;
@@ -22,25 +27,6 @@ const OutputPreset kOutputPresets[] = {
 	{ "6144 x 3456 (6K 16:9)", 6144, 3456 },
 	{ "5760 x 1080 (3 x Full HD)", 5760, 1080 },
 };
-
-// Ayuda (?) al lado de un control, como los tooltips de Blender.
-void help(const char* text) {
-	ImGui::SameLine();
-	ImGui::TextDisabled("(?)");
-	if (ImGui::BeginItemTooltip()) {
-		ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
-		ImGui::TextUnformatted(text);
-		ImGui::PopTextWrapPos();
-		ImGui::EndTooltip();
-	}
-}
-
-bool colorEdit(const char* label, ofFloatColor& c) {
-	float v[3] = { c.r, c.g, c.b };
-	if (!ImGui::ColorEdit3(label, v)) return false;
-	c.set(v[0], v[1], v[2]);
-	return true;
-}
 
 }
 
@@ -56,16 +42,24 @@ void ofApp::setup() {
 	gui.setup(nullptr, false, ImGuiConfigFlags_DockingEnable, true);
 	ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
 
+	// Tipos de nodo: los de control (núcleo) y los del módulo de fluidos.
+	nodeTypes.add(gv::coreNodeTypes());
+	nodeTypes.add(gv::fluidNodeTypes());
+	gv::syncFluidGraph(project.graph, project.fluid);
+	emitters.setDrive(&drive);
+
 	pendingW = project.outputWidth;
 	pendingH = project.outputHeight;
 	if (!fluid.setup(project.outputWidth, project.outputHeight, project.fluid.quality)) {
 		setStatus(fluid.lastError(), true);
 	}
 	fluid.reset(project.fluid.seed);
+	evaluateNodes();
 	clearUndo();
 	lastFrameMs = ofGetElapsedTimeMillis();
 	updateTitle();
 	setStatus("Listo. En el visor: Mayús+A añadir emisor · G mover · X borrar · Ctrl+Z deshacer · Espacio pausa");
+	setStatus("Panel Nodos: Mayús+A añade un Oscilador u otro nodo; arrastra de un conector a otro para conectarlos");
 }
 
 //--------------------------------------------------------------
@@ -74,7 +68,31 @@ void ofApp::update() {
 	float dt = float(now - lastFrameMs) / 1000.0f;
 	lastFrameMs = now;
 	dt = std::min(dt, 1.0f / 30.0f);
-	if (!paused) fluid.update(dt * project.fluid.speed, project.fluid);
+	if (!paused) sceneTime += dt;
+	evaluateNodes();
+	if (!paused) fluid.update(dt * drive.live.speed, drive.live);
+}
+
+void ofApp::evaluateNodes() {
+	drive = gv::evaluateFluid(project.graph, nodeTypes, project.fluid, evalContext());
+}
+
+gv::EvalContext ofApp::evalContext() const {
+	gv::EvalContext ctx;
+	ctx.time = sceneTime;
+	ctx.seed = project.fluid.seed;
+	return ctx;
+}
+
+// Lo que llega al nodo Salida: el fluido, o negro si no tiene imagen conectada.
+void ofApp::renderOutput(ofFbo& target) {
+	if (drive.imageConnected) {
+		fluid.render(target, drive.live);
+		return;
+	}
+	target.begin();
+	ofClear(0, 0, 0, 255);
+	target.end();
 }
 
 //--------------------------------------------------------------
@@ -88,7 +106,9 @@ void ofApp::draw() {
 		buildDefaultLayout(dockspace);
 		layoutChecked = true;
 	}
+	dockNodesPanel(dockspace);
 	drawViewer();
+	drawNodes();
 	drawProperties();
 	drawInfo();
 	if (showAbout) {
@@ -112,7 +132,7 @@ void ofApp::draw() {
 	gui.end();
 
 	// El fluido se pinta en la textura del visor antes de dibujar la interfaz.
-	if (preview.isAllocated()) fluid.render(preview, project.fluid);
+	if (preview.isAllocated()) renderOutput(preview);
 	gui.draw();
 }
 
@@ -145,12 +165,32 @@ void ofApp::buildDefaultLayout(ImGuiID dockspace) {
 	ImGui::DockBuilderRemoveNode(dockspace);
 	ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
 	ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
-	ImGuiID main = dockspace, right = 0, bottom = 0;
+	ImGuiID main = dockspace, right = 0, bottom = 0, nodes = 0;
 	ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.27f, &right, &main);
 	ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.18f, &bottom, &main);
+	ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.45f, &nodes, &main);
 	ImGui::DockBuilderDockWindow(kViewer, main);
+	ImGui::DockBuilderDockWindow(kNodes, nodes);
 	ImGui::DockBuilderDockWindow(kProps, right);
 	ImGui::DockBuilderDockWindow(kInfo, bottom);
+	ImGui::DockBuilderFinish(dockspace);
+}
+
+// Con una distribución guardada de antes de la v0.4 (sin panel Nodos), el panel se acopla la primera vez
+// debajo del visor, como el editor de nodos de Blender. Después se recuerda donde lo deje Gonzalo.
+void ofApp::dockNodesPanel(ImGuiID dockspace) {
+	if (nodesDocked) return;
+	if (ImGui::FindWindowSettingsByID(ImHashStr(kNodes))) {
+		nodesDocked = true;
+		return;
+	}
+	ImGuiWindow* viewer = ImGui::FindWindowByName(kViewer);
+	if (!viewer) return; // primer fotograma: el visor aún no existe
+	nodesDocked = true;
+	if (!viewer->DockNode) return; // visor flotante: Nodos aparece flotando
+	ImGuiID down = 0, up = 0;
+	ImGui::DockBuilderSplitNode(viewer->DockNode->ID, ImGuiDir_Down, 0.45f, &down, &up);
+	ImGui::DockBuilderDockWindow(kNodes, down);
 	ImGui::DockBuilderFinish(dockspace);
 }
 
@@ -261,6 +301,11 @@ void ofApp::drawViewer() {
 	const ImTextureID tex = (ImTextureID)(uintptr_t)preview.getTexture().getTextureData().textureID;
 	ImDrawList* dl = ImGui::GetWindowDrawList();
 	dl->AddImage(tex, imageMin, ImVec2(imageMin.x + size.x, imageMin.y + size.y), ImVec2(0, 1), ImVec2(1, 0));
+	if (!drive.imageConnected) {
+		const char* msg = "La Salida no tiene imagen: en el panel Nodos, conecta Fluido › Imagen con Salida › Imagen";
+		const ImVec2 ts = ImGui::CalcTextSize(msg);
+		dl->AddText(ImVec2(imageMin.x + (size.x - ts.x) * 0.5f, imageMin.y + size.y * 0.5f - ts.y), IM_COL32(230, 230, 230, 220), msg);
+	}
 
 	// Emisores: gizmos, clics y atajos (Mayús+A, G, Mayús+D, X, H, Alt+H) con el ratón sobre el visor.
 	const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
@@ -273,6 +318,27 @@ void ofApp::drawViewer() {
 	const std::string overlay = ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight)
 		+ "  ·  " + ofToString(int(ofGetFrameRate())) + " fps" + (paused ? "  ·  PAUSA" : "");
 	dl->AddText(ImVec2(content.x + 10, content.y + 6), IM_COL32(220, 220, 220, 200), overlay.c_str());
+	ImGui::End();
+}
+
+//--------------------------------------------------------------
+void ofApp::drawNodes() {
+	if (!nodesDocked) return; // hasta saber dónde acoplarlo (ver dockNodesPanel)
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+	const bool open = ImGui::Begin(kNodes, nullptr, ImGuiWindowFlags_MenuBar);
+	ImGui::PopStyleVar();
+	if (!open) {
+		ImGui::End();
+		return;
+	}
+	gv::FluidNodeHost host(project.fluid, emitters, outputAspect());
+	if (ImGui::BeginMenuBar()) {
+		nodeEditor.menuBar(project.graph, nodeTypes, host);
+		ImGui::EndMenuBar();
+	}
+	if (nodeEditor.draw(project.graph, nodeTypes, host, evalContext())) markChanged();
+	const std::string msg = nodeEditor.takeMessage();
+	if (!msg.empty()) setStatus(msg);
 	ImGui::End();
 }
 
@@ -307,47 +373,34 @@ void ofApp::drawProperties() {
 			}
 			if (sel) ImGui::PopStyleColor();
 		}
-		changed |= colorEdit("Color principal", f.mainColor);
-		changed |= colorEdit("Fondo", f.background);
+		changed |= gv::fluidParamWidget("mainColor", f, drive);
+		changed |= gv::fluidParamWidget("background", f, drive);
 	}
 
 	if (ImGui::CollapsingHeader("Emisores", ImGuiTreeNodeFlags_DefaultOpen)) {
 		changed |= emitters.panel(f, outputAspect());
 	}
 
+	// Los parámetros con cable en el panel Nodos se ven morados, con el valor de cada momento.
 	if (ImGui::CollapsingHeader("Gravedad", ImGuiTreeNodeFlags_DefaultOpen)) {
-		changed |= gv::angleDial("Ángulo", f.gravityAngle,
-			"Hacia dónde cae el líquido: 270° abajo, 90° arriba, 0° derecha, 180° izquierda. "
-			"El líquido desaparece por el borde hacia el que cae (salvo con paredes cerradas).");
-		changed |= ImGui::SliderFloat("Fuerza", &f.gravity, 0.0f, 300.0f, "%.0f");
-		help("Lo rápido que cae. 0 = flota.");
+		changed |= gv::fluidParamWidget("gravityAngle", f, drive);
+		changed |= gv::fluidParamWidget("gravity", f, drive);
 		changed |= ImGui::Checkbox("Paredes cerradas", &f.closedWalls);
 		help("El líquido no sale de la imagen: choca, resbala por los bordes y se desvanece poco a poco. "
 			"Así el color se acumula en el marco, bueno para el ambilight.");
 	}
 
 	if (ImGui::CollapsingHeader("Movimiento", ImGuiTreeNodeFlags_DefaultOpen)) {
-		changed |= ImGui::SliderFloat("Velocidad", &f.speed, 0.1f, 2.0f, "%.2f");
-		changed |= ImGui::SliderFloat("Viscosidad", &f.viscosity, 0.0f, 3.0f, "%.2f");
-		help("Cuánto frena el líquido. Más alto = más espeso.");
-		changed |= ImGui::SliderFloat("Remolinos", &f.curl, 0.0f, 40.0f, "%.1f");
-		changed |= ImGui::SliderFloat("Desvanecimiento", &f.fade, 0.0f, 1.5f, "%.2f");
+		for (const char* key : { "speed", "viscosity", "curl", "fade" }) changed |= gv::fluidParamWidget(key, f, drive);
 	}
 
 	if (ImGui::CollapsingHeader("Superficie")) {
 		const auto& pals = gv::fluidPalettes();
 		const bool inkStyle = pals[std::clamp(f.palette, 0, int(pals.size()) - 1)].emissive > 0.5f;
 		if (inkStyle) {
-			changed |= ImGui::SliderFloat("Intensidad", &f.inkGain, 0.1f, 4.0f, "%.2f");
-			help("Cuánto brilla la tinta. Donde se acumula mucha, el color se aclara hacia el blanco.");
-			changed |= ImGui::SliderFloat("Relieve", &f.inkRelief, 0.0f, 2.0f, "%.2f");
-			help("Sombreado suave que marca las vetas y los remolinos. 0 = tinta plana.");
+			for (const char* key : { "inkGain", "inkRelief" }) changed |= gv::fluidParamWidget(key, f, drive);
 		} else {
-			changed |= ImGui::SliderFloat("Brillo", &f.shine, 0.0f, 3.0f, "%.2f");
-			changed |= ImGui::SliderFloat("Relieve", &f.relief, 0.0f, 40.0f, "%.1f");
-			changed |= ImGui::SliderFloat("Grosor del borde", &f.edge, 0.03f, 0.8f, "%.2f");
-			changed |= ImGui::SliderFloat("Metalizado", &f.metal, 0.0f, 1.0f, "%.2f");
-			changed |= ImGui::SliderFloat("Sombra", &f.shadow, 0.0f, 0.8f, "%.2f");
+			for (const char* key : { "shine", "relief", "edge", "metal", "shadow" }) changed |= gv::fluidParamWidget(key, f, drive);
 		}
 		const char* qualities[] = { "Normal", "Alta", "Máxima", "Ultra" };
 		if (ImGui::Combo("Calidad", &f.quality, qualities, 4)) {
@@ -358,12 +411,7 @@ void ofApp::drawProperties() {
 	}
 
 	if (ImGui::CollapsingHeader("Resplandor")) {
-		changed |= ImGui::SliderFloat("Intensidad##glow", &f.glow, 0.0f, 3.0f, "%.2f");
-		help("Halo de luz alrededor de lo que más brilla, como el Glow de After Effects. 0 = sin resplandor.");
-		changed |= ImGui::SliderFloat("Radio##glow", &f.glowRadius, 0.0f, 1.0f, "%.2f");
-		help("Lo lejos que llega el halo.");
-		changed |= ImGui::SliderFloat("Umbral##glow", &f.glowThreshold, 0.0f, 1.0f, "%.2f");
-		help("Solo brilla lo que es más claro que este valor. Bájalo para que brille más zona.");
+		for (const char* key : { "glow", "glowRadius", "glowThreshold" }) changed |= gv::fluidParamWidget(key, f, drive);
 	}
 
 	if (ImGui::CollapsingHeader("Salida", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -419,8 +467,8 @@ void ofApp::drawInfo() {
 		return;
 	}
 	const glm::ivec2 s = fluid.simSize(), d = fluid.dyeSize();
-	ImGui::TextDisabled("%s %s  ·  simulación %dx%d  ·  tinta %dx%d  ·  visor %dx%d  ·  %.0f fps",
-		gv::kAppName, gv::kVersion, s.x, s.y, d.x, d.y, viewerSize.x, viewerSize.y, ofGetFrameRate());
+	ImGui::TextDisabled("%s %s  ·  simulación %dx%d  ·  tinta %dx%d  ·  visor %dx%d  ·  %.0f fps  ·  tiempo %.1f s",
+		gv::kAppName, gv::kVersion, s.x, s.y, d.x, d.y, viewerSize.x, viewerSize.y, ofGetFrameRate(), sceneTime);
 	ImGui::Separator();
 	ImGui::BeginChild("mensajes");
 	for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
@@ -449,9 +497,11 @@ void ofApp::markChanged() {
 
 //--------------------------------------------------------------
 void ofApp::commitUndo(bool force) {
+	// Emisores añadidos o borrados en el visor: su nodo se crea o se borra en el mismo paso de deshacer.
+	if (gv::syncFluidGraph(project.graph, project.fluid)) markChanged();
 	if (!pendingEdit) return;
 	// Esperar a que termine la edición (arrastre, deslizador, texto, mover con G).
-	if (!force && (ImGui::IsAnyItemActive() || emitters.busy())) return;
+	if (!force && (ImGui::IsAnyItemActive() || emitters.busy() || nodeEditor.busy())) return;
 	pendingEdit = false;
 	if (gv::projectToJson(project) == gv::projectToJson(undoBase)) return; // no cambió nada
 	undoStack.push_back(undoBase);
@@ -492,6 +542,7 @@ void ofApp::restoreState(const gv::ProjectData& state) {
 	undoBase = state;
 	pendingEdit = false;
 	emitters.reset(project.fluid);
+	nodeEditor.reset(false);
 	dirty = true;
 	updateTitle();
 	if (old.outputWidth != state.outputWidth || old.outputHeight != state.outputHeight || old.fluid.quality != state.fluid.quality) {
@@ -521,6 +572,7 @@ void ofApp::updateTitle() {
 
 void ofApp::resetSimulation() {
 	fluid.reset(project.fluid.seed);
+	sceneTime = 0.0f; // los osciladores y aleatorios vuelven a empezar
 }
 
 void ofApp::applyOutputSize() {
@@ -537,7 +589,9 @@ void ofApp::applyOutputSize() {
 void ofApp::newProject(bool inkShotsExample) {
 	project = gv::ProjectData();
 	if (inkShotsExample) project.fluid = gv::inkShotsExample(outputAspect());
+	gv::syncFluidGraph(project.graph, project.fluid);
 	emitters.reset(project.fluid);
+	nodeEditor.reset(true);
 	projectPath.clear();
 	dirty = false;
 	pendingW = project.outputWidth;
@@ -559,6 +613,7 @@ void ofApp::openProject() {
 	}
 	project = loaded;
 	emitters.reset(project.fluid);
+	nodeEditor.reset(true);
 	projectPath = r.getPath();
 	dirty = false;
 	pendingW = project.outputWidth;
@@ -606,7 +661,8 @@ void ofApp::exportFrame() {
 	s.numSamples = 0;
 	ofFbo out;
 	out.allocate(s);
-	fluid.render(out, project.fluid);
+	if (!drive.imageConnected) setStatus("Aviso: la Salida no tiene imagen conectada (panel Nodos); el PNG sale negro", true);
+	renderOutput(out);
 	ofPixels px;
 	out.readToPixels(px);
 	px.mirror(true, false); // OpenGL guarda las filas de abajo arriba

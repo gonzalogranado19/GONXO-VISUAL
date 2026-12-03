@@ -3,7 +3,9 @@
 #include "ofMain.h"
 #include "ofxImGui.h"
 #include "core/Project.h"
+#include "core/nodes/NodeEditor.h"
 #include "modules/fluid/EmitterEditor.h"
+#include "modules/fluid/FluidNodes.h"
 #include "modules/fluid/FluidSim.h"
 
 #include <deque>
@@ -23,7 +25,14 @@ private:
 	void drawViewer();
 	void drawProperties();
 	void drawInfo();
+	void drawNodes();
 	void buildDefaultLayout(ImGuiID dockspace);
+	void dockNodesPanel(ImGuiID dockspace);
+
+	// Nodos: se evalúan una vez por fotograma; la simulación y el visor usan el resultado (drive).
+	void evaluateNodes();
+	gv::EvalContext evalContext() const;
+	void renderOutput(ofFbo& target);
 
 	// Acciones
 	void newProject(bool inkShotsExample = false); // true = desde el ejemplo «Tinta y disparos»
@@ -49,6 +58,11 @@ private:
 	gv::FluidSim fluid;
 	gv::ProjectData project;
 	gv::EmitterEditor emitters;
+	gv::NodeRegistry nodeTypes;
+	gv::NodeEditor nodeEditor;
+	gv::FluidDrive drive;       // valores de este instante (con lo que mueven los nodos)
+	float sceneTime = 0.0f;     // segundos desde que empezó la simulación (R lo pone a 0)
+	bool nodesDocked = false;   // el panel Nodos ya tiene sitio en la distribución
 	ofFbo preview;
 	glm::ivec2 viewerSize { 0, 0 };
 	bool showOverlays = true;

@@ -31,6 +31,9 @@
     <Filter Include="src\core">
       <UniqueIdentifier>{6378827E-0DAD-5EAD-ACD6-C1A2A78ACB98}</UniqueIdentifier>
     </Filter>
+    <Filter Include="src\core\nodes">
+      <UniqueIdentifier>{C3302F3C-5FD1-5AE1-98C1-238CC2C50966}</UniqueIdentifier>
+    </Filter>
     <Filter Include="src\modules">
       <UniqueIdentifier>{3132AC91-4C87-556D-B4D7-200F12216D83}</UniqueIdentifier>
     </Filter>
@@ -48,7 +51,22 @@
     <ClCompile Include="src\core\Project.cpp">
       <Filter>src\core</Filter>
     </ClCompile>
+    <ClCompile Include="src\core\Ui.cpp">
+      <Filter>src\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\nodes\CoreNodes.cpp">
+      <Filter>src\core\nodes</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\nodes\NodeEditor.cpp">
+      <Filter>src\core\nodes</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\nodes\NodeGraph.cpp">
+      <Filter>src\core\nodes</Filter>
+    </ClCompile>
     <ClCompile Include="src\modules\fluid\EmitterEditor.cpp">
+      <Filter>src\modules\fluid</Filter>
+    </ClCompile>
+    <ClCompile Include="src\modules\fluid\FluidNodes.cpp">
       <Filter>src\modules\fluid</Filter>
     </ClCompile>
     <ClCompile Include="src\modules\fluid\FluidSim.cpp">
@@ -128,10 +146,25 @@
     <ClInclude Include="src\core\Project.h">
       <Filter>src\core</Filter>
     </ClInclude>
+    <ClInclude Include="src\core\Ui.h">
+      <Filter>src\core</Filter>
+    </ClInclude>
     <ClInclude Include="src\core\Version.h">
       <Filter>src\core</Filter>
     </ClInclude>
+    <ClInclude Include="src\core\nodes\CoreNodes.h">
+      <Filter>src\core\nodes</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\nodes\NodeEditor.h">
+      <Filter>src\core\nodes</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\nodes\NodeGraph.h">
+      <Filter>src\core\nodes</Filter>
+    </ClInclude>
     <ClInclude Include="src\modules\fluid\EmitterEditor.h">
+      <Filter>src\modules\fluid</Filter>
+    </ClInclude>
+    <ClInclude Include="src\modules\fluid\FluidNodes.h">
       <Filter>src\modules\fluid</Filter>
     </ClInclude>
     <ClInclude Include="src\modules\fluid\FluidSim.h">
