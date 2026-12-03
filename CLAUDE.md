@@ -1,0 +1,63 @@
+# CLAUDE.md – GonxoVisual
+
+Instrucciones para Claude (Claude Code) al trabajar en este repositorio.
+
+## Qué es
+
+GonxoVisual es el programa propio de Gonzalo (animador que viene de Blender y After Effects, no programador)
+para generar contenido visual en Windows: piezas para pantallas LED en 6K, ambilight sincronizado y
+animaciones reactivas al sonido. Se inspira en los principios de Oceanode (Playmodes Studio): nodos que se
+modulan entre sí, presets y salida en directo. No usa su código.
+
+La especificación está en `docs/especificacion.md` (la versión viva: https://claude.ai/artifact/DZY2bjoFgfzHLWEAiDvrp9).
+Léela antes de añadir funciones grandes.
+
+## Reglas de producto
+
+- **Familiar para Blender y After Effects:** si algo existe allí, aquí se llama igual, está en el mismo sitio y
+  usa el mismo atajo (Shift+A añadir nodo, I keyframe, N panel de propiedades, Ctrl+G agrupar, F9 easy ease…).
+- **Interfaz en castellano**, textos cortos, tooltips `(?)` para explicar parámetros.
+- **Determinista:** misma escena + misma semilla = mismo resultado. El render es fotograma a fotograma, no en
+  tiempo real, para que el 6K, el audio y el ambilight coincidan.
+- **Solo Windows 10/11 x64.**
+- **Crece por módulos** (`src/modules/<modulo>/`); un módulo nuevo no debe obligar a cambiar los demás.
+
+## Tecnología y compilación
+
+- C++17, openFrameworks **0.12.1** (release oficial para VS), ofxImGui (jvcleave, develop) **fijado** en el
+  commit indicado en `scripts/setup.ps1`, OpenGL 3.3 core, Visual Studio 2022 toolset v143.
+- Las dependencias se descargan en `external/` con `scripts/setup.ps1` (no se versionan).
+- Compilar: `scripts\compilar.bat` (Release) o `scripts\compilar.bat Debug`. Log en `compilacion.log`.
+- `GonxoVisual.vcxproj` y `.filters` se **generan** con `python tools/generar_vcxproj.py`: ejecútalo tras
+  añadir o quitar archivos en `src/` y versiona el resultado. No edites la lista de archivos a mano.
+- GitHub Actions (`.github/workflows/compilar.yml`) compila en cada push y en cada PR; una etiqueta `vX.Y.Z`
+  publica una Release con el ZIP.
+- Cambiar la versión de openFrameworks o de ofxImGui es una decisión explícita: actualiza `setup.ps1`, comprueba
+  que compila y anótalo en el CHANGELOG.
+
+## Código
+
+- Espacio de nombres `gv`. Código y comentarios: identificadores en inglés, comentarios en castellano.
+- `src/core/` base (versión, proyecto), `src/modules/` efectos y salidas, `src/ofApp.*` interfaz.
+- Shaders GLSL `#version 330` dentro del código del módulo mientras sean pocos.
+- Pases de GPU: guardar y restaurar framebuffer, viewport y blending (ver `FluidSim::update`).
+- Proyectos `.gonxo` (JSON). Si cambia su estructura: sube `kProjectFormat` en `src/core/Version.h` y añade la
+  conversión del formato anterior en `Project.cpp`. Nunca romper proyectos antiguos.
+- Errores para el usuario: `setStatus(texto, true)` (panel Información + `bin/data/gonxovisual.log`).
+
+## Forma de trabajar
+
+1. Cada cambio en una rama (`feature/...`, `fix/...`), con commits pequeños y mensajes en castellano.
+2. Compilar en local con `scripts\compilar.bat` si hay Visual Studio; si no, apoyarse en GitHub Actions.
+3. Gonzalo prueba en su PC (pantalla, gráfica, luces). Pide el log o una captura si algo falla.
+4. Al terminar una función: actualizar `CHANGELOG.md` (sección «Sin publicar») y, si cambia el plan,
+   `docs/especificacion.md`.
+5. Publicar versión: subir `kVersion`, mover el CHANGELOG a la nueva versión, etiqueta `vX.Y.Z`.
+6. Explica a Gonzalo los cambios en lenguaje sencillo, sin jerga de programación.
+
+## Plan
+
+Fase 1 Base y fluidos (render 6K) → Fase 2 Luz y sonido (ambilight, nodo Audio) → Fase 3 Línea de tiempo
+(capas, keyframes, gráficas, expresiones) → Fase 4 Crecer (cola de render, grupos de nodos, módulos).
+Estado: **0.1.0** = ventana, visor, fluido, exportación PNG, proyectos. Siguiente: editor de nodos mínimo
+y render de secuencia/vídeo 6K.

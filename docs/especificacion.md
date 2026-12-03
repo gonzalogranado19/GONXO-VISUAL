@@ -1,0 +1,146 @@
+# GonxoVisual – Especificación v1
+
+Copia de trabajo de la especificación. La versión viva (con diagramas) está en
+https://claude.ai/artifact/DZY2bjoFgfzHLWEAiDvrp9 · última sincronización: 2026-12-02.
+
+## Qué es GonxoVisual
+
+Herramienta propia para Windows que genera contenido visual: se construye con nodos al estilo Blender y se
+anima con una línea de tiempo al estilo After Effects. La versión 1 tiene un objetivo: una pieza de fluidos para
+una pantalla LED en 6K y un ambilight sincronizado con ella.
+
+- **Para quién:** Gonzalo, animador que viene de Blender y After Effects. No necesita programar para usarla.
+- **Qué hereda de Oceanode:** nodos conectados que se modulan entre sí, presets y salida en directo. No su código.
+- **Cómo crece:** cada proyecto nuevo añade un módulo (fluidos, ambilight, partículas, texto…). La base no se rehace.
+
+## Principios de diseño
+
+Si algo existe en Blender o After Effects, en GonxoVisual se llama igual, está en el mismo sitio y usa el mismo atajo.
+
+| Concepto | Viene de | En GonxoVisual |
+| --- | --- | --- |
+| Editor de nodos | Blender (Shader / Geometry Nodes) | Construir el efecto: fluido, color, máscaras, salidas |
+| Grupos de nodos | Blender (Ctrl+G) y macros de Oceanode | Reutilizar un efecto entero como un solo nodo |
+| Keyframes con la tecla I | Blender | Animar cualquier parámetro desde el panel o el nodo |
+| Capas y modos de fusión | After Effects | Combinar efectos o vídeos en la línea de tiempo |
+| Editor de gráficas | After Effects y Blender | Suavizar animaciones con curvas de easing |
+| Expresiones | After Effects | Animar sin keyframes: `wiggle`, `time`, `loopOut` |
+| Panel Output y Render animación | Blender | Resolución, fotogramas, formato y exportación |
+| Cola de render | After Effects | Varias exportaciones seguidas (LED, vertical, redes) |
+| Presets y salida en directo | Oceanode | Guardar estados y mostrarlos a pantalla completa |
+
+- **Determinista:** misma escena y semilla = mismo resultado; render 6K, audio y ambilight coinciden fotograma a fotograma.
+- **Nada se pierde:** deshacer ilimitado (Ctrl+Z) y autoguardado.
+- **Archivos legibles:** el proyecto es un archivo de texto (JSON) que se puede copiar y versionar.
+
+## Interfaz
+
+Una ventana con paneles acoplables como Blender: **Visor** (resultado final, con la proporción de la salida),
+**Editor de nodos** (Shift+A añadir, Ctrl+G agrupar), **Propiedades (N)** (parámetros, keyframes con I,
+expresiones, pestaña Output, cola de render) y **Línea de tiempo** (capas, keyframes, gráficas, marcadores).
+
+## Editor de nodos
+
+Entradas a la izquierda, salidas a la derecha y parámetros dentro. Cualquier parámetro puede recibir un cable de
+otro nodo (un oscilador mueve un color o un tamaño). La escena se evalúa una vez por fotograma.
+
+| Atajo | Acción |
+| --- | --- |
+| Shift+A | Añadir nodo (menú con buscador) |
+| Ctrl+G / Tab | Agrupar nodos / entrar y salir del grupo |
+| M | Silenciar nodo (bypass) |
+| N | Panel de propiedades del nodo seleccionado |
+| I | Insertar keyframe en el parámetro bajo el ratón |
+| Ctrl+Mayús+clic | Ver la salida de ese nodo en el visor |
+| Ctrl+Z / Ctrl+Mayús+Z | Deshacer / rehacer |
+
+| Nodo | Categoría | Qué hace |
+| --- | --- | --- |
+| Fluido | Generador | Simulación de líquido con emisores, gravedad y viscosidad |
+| Emisor | Generador | Punto, línea o forma por donde entra el líquido |
+| Imagen / Vídeo | Entrada | PNG, secuencias o vídeo (por ejemplo, desde After Effects) |
+| Audio | Entrada | Archivo o sonido en directo: volumen, bandas, golpes y BPM |
+| Máscara | Entrada | Imagen como zona donde el líquido entra o choca |
+| Oscilador (LFO) | Control | Seno, sierra, ruido; mueve cualquier parámetro |
+| Valor / Mapear | Control | Número fijo y conversión de rangos |
+| Material líquido | Aspecto | Brillo, relieve, metalizado, color, sombra |
+| Rampa de color | Aspecto | Degradado como el ColorRamp de Blender |
+| Mezclar | Composición | Une dos imágenes con modos de fusión |
+| Desenfoque / Glow | Efecto | Postprocesado básico |
+| Salida | Salida | Lo que se ve en el visor y lo que se renderiza |
+| Ambilight | Salida | Lee zonas de la imagen y envía el color a los LEDs |
+
+## Línea de tiempo
+
+Como After Effects: composiciones con duración, fps y resolución. Capas (opacidad, fusión, entrada/salida, ojo,
+solo), keyframes con I, editor de gráficas (Bézier, F9 Easy Ease), expresiones (`time`, `wiggle(f, a)`,
+`loopOut()`, `sin()`, `random(semilla)`), marcadores y reproducción (espacio, flechas, rango B/N).
+
+## Render y exportación
+
+Fotograma a fotograma a la resolución final (no en tiempo real). Panel Output (resolución libre, fps, rango,
+formato, carpeta), cola de render y codificación con FFmpeg (NVENC si hay NVIDIA).
+
+| Formato | Para qué | Notas |
+| --- | --- | --- |
+| Secuencia PNG / EXR | Máxima calidad, retocar en After Effects | Ocupa mucho |
+| H.265 / HEVC (MP4) | Entrega en 6K con tamaño razonable | H.264 no admite más de 4096 px de ancho |
+| HAP / HAP Q | Reproductores LED y media servers | Archivos grandes, lectura muy rápida |
+| ProRes 4444 | Intercambio con After Effects, con transparencia | Archivos grandes |
+| Datos ambilight (CSV / JSON) | Luces sincronizadas con el vídeo | Un color por zona y fotograma |
+
+## Módulo de fluidos
+
+Simulación 2D en GPU a baja resolución, dibujada a la resolución final. Gravedad, viscosidad, remolinos,
+desvanecimiento; emisores animables; obstáculos y máscaras desde imagen o vídeo; material líquido; repetible con
+la misma semilla.
+
+## Módulo de ambilight
+
+1. Zonas dibujadas sobre el visor, cada una asociada a sus LEDs.
+2. Muestreo de color medio o dominante con control de saturación y brillo.
+3. Suavizado en el tiempo contra parpadeos.
+4. Salida en directo por Art-Net, sACN, WLED o puerto serie.
+5. Grabación de un archivo de datos sincronizado con el render.
+
+Visor simulado de las tiras LED alrededor de la pantalla.
+
+## Módulo de audio reactivo
+
+Nodo Audio: archivo (WAV, MP3) en la línea de tiempo o entrada en directo. Salidas: volumen, graves, medios,
+agudos, espectro (8–64 bandas), golpes y BPM. Controles: ganancia, umbral, ataque y caída. En render se analiza
+fotograma a fotograma (sincronía exacta, audio incluido en el archivo). En directo, latencia objetivo < 50 ms.
+
+## Arquitectura técnica
+
+C++17 · openFrameworks 0.12 · ImGui (docking) · FFmpeg · Windows 10/11 x64. Capas: Interfaz → Núcleo (grafo de
+nodos, animación, proyecto) → Módulos (fluidos, ambilight, imagen y vídeo, futuros) → Motor gráfico (OpenGL) →
+Salidas (ventana en vivo, render a disco, luces). Los módulos solo hablan con el núcleo.
+
+## Hardware recomendado
+
+| Componente | Mínimo | Recomendado |
+| --- | --- | --- |
+| Sistema | Windows 10 64 bits | Windows 11 64 bits |
+| Tarjeta gráfica | NVIDIA RTX 3060, 8 GB | NVIDIA RTX 4070 o superior, 12 GB o más |
+| Procesador | 6 núcleos | 8 núcleos o más |
+| Memoria RAM | 16 GB | 32 GB |
+| Disco | SSD con 500 GB libres | SSD NVMe de 2 TB para renders |
+| Red (ambilight) | Ethernet | Ethernet dedicada para Art-Net |
+
+## Plan por fases
+
+1. **Base y fluidos** (≈ 4 semanas): editor de nodos mínimo, fluido, material, LFO, render 6K. Hito: primera pieza 6K.
+2. **Luz y sonido** (≈ 3 semanas): ambilight por zonas, Art-Net/sACN/WLED, nodo Audio. Hito: luz y sonido sincronizados.
+3. **Línea de tiempo** (≈ 3–4 semanas): capas, keyframes, gráficas, expresiones. Hito: animar sin código.
+4. **Crecer** (continuo): cola de render, grupos de nodos, módulos por proyecto.
+
+## Decisiones pendientes
+
+- [ ] Resolución exacta de la pantalla LED en píxeles.
+- [ ] Formato y códec que pide el reproductor o media server.
+- [ ] Duración de la pieza y si debe hacer bucle perfecto.
+- [ ] Cómo se reproduce el ambilight (en directo o con archivo de datos).
+- [ ] Controlador de LEDs, protocolo y número de LEDs o zonas.
+- [ ] Tarjeta gráfica y procesador del ordenador de uso.
+- [ ] Fecha de entrega del proyecto actual.

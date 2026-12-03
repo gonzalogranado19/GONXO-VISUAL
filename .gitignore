@@ -1,0 +1,31 @@
+# Dependencias descargadas por scripts/setup.ps1
+external/
+
+# Compilación de Visual Studio
+.vs/
+obj/
+x64/
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.obj
+*.ipch
+*.VC.db
+*.VC.opendb
+compilacion.log
+
+# Programa compilado y archivos que genera al usarse
+bin/*.exe
+bin/*.dll
+bin/data/imgui.ini
+bin/data/gonxovisual.log
+bin/data/renders/
+
+# Paquetes generados por GitHub Actions
+dist/
+
+# Sistema
+Thumbs.db
+desktop.ini
+.DS_Store

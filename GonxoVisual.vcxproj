@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generado por tools/generar_vcxproj.py: no editar a mano la lista de archivos. -->
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{6A0F3C52-7D1B-4E2A-9B5C-5F0D2C7E9A11}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>GonxoVisual</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <!-- openFrameworks 0.12.1 se descarga en external\openFrameworks con scripts\setup.ps1 -->
+  <PropertyGroup Label="UserMacros">
+    <GV_OF Condition="'$(GV_OF)'==''">$(MSBuildThisFileDirectory)external\openFrameworks\</GV_OF>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <CharacterSet>Unicode</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <CharacterSet>Unicode</CharacterSet>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Condition="'$(Configuration)'=='Release'" Label="PropertySheets">
+    <Import Project="$(GV_OF)libs\openFrameworksCompiled\project\vs\openFrameworksRelease.props" />
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)'=='Debug'" Label="PropertySheets">
+    <Import Project="$(GV_OF)libs\openFrameworksCompiled\project\vs\openFrameworksDebug.props" />
+  </ImportGroup>
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)bin\</OutDir>
+    <IntDir>$(ProjectDir)obj\$(Platform)\$(Configuration)\</IntDir>
+    <TargetName Condition="'$(Configuration)'=='Debug'">$(ProjectName)_debug</TargetName>
+    <LinkIncremental Condition="'$(Configuration)'=='Debug'">true</LinkIncremental>
+    <LinkIncremental Condition="'$(Configuration)'=='Release'">false</LinkIncremental>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <PreprocessorDefinitions>ofxAddons_ENABLE_IMGUI;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
+      <WarningLevel>Level3</WarningLevel>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(GV_OF)addons\ofxImGui\src;$(GV_OF)addons\ofxImGui\libs\imgui\src;$(GV_OF)addons\ofxImGui\libs\imgui\backends;$(GV_OF)addons\ofxImGui\libs\imgui\extras;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <CompileAs>CompileAsCpp</CompileAs>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ObjectFileName>$(IntDir)%(Filename).obj</ObjectFileName>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalOptions>/Zc:__cplusplus /utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Link>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <SubSystem>Console</SubSystem>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
+    </Link>
+    <PostBuildEvent>
+      <Command>if exist "$(ProjectDir)dll\x64\*.dll" xcopy /Y /E "$(ProjectDir)dll\x64\*.dll" "$(TargetDir)"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <PreprocessorDefinitions>ofxAddons_ENABLE_IMGUI;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <WarningLevel>Level3</WarningLevel>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(GV_OF)addons\ofxImGui\src;$(GV_OF)addons\ofxImGui\libs\imgui\src;$(GV_OF)addons\ofxImGui\libs\imgui\backends;$(GV_OF)addons\ofxImGui\libs\imgui\extras;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <CompileAs>CompileAsCpp</CompileAs>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ObjectFileName>$(IntDir)%(Filename).obj</ObjectFileName>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalOptions>/Zc:__cplusplus /utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Link>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <SubSystem>Console</SubSystem>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
+      <OptimizeReferences>true</OptimizeReferences>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+    </Link>
+    <PostBuildEvent>
+      <Command>if exist "$(ProjectDir)dll\x64\*.dll" xcopy /Y /E "$(ProjectDir)dll\x64\*.dll" "$(TargetDir)"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\ofApp.cpp" />
+    <ClCompile Include="src\core\Project.cpp" />
+    <ClCompile Include="src\modules\fluid\FluidSim.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\BaseEngine.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\DefaultTheme.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\EngineGLFW.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\EngineOpenFrameworks.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\EngineOpenGLES.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\Gui.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\GuiDebugWindow.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\GuiEventHelper.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\ImCanvas.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\ImHelpers.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\ImViewport.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\src\ofxImGuiLoggerChannel.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\libs\imgui\backends\imgui_impl_glfw.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\libs\imgui\backends\imgui_impl_glfw_context_support.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\libs\imgui\backends\imgui_impl_opengl2.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\libs\imgui\backends\imgui_impl_opengl3.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\libs\imgui\extras\imgui_stdlib.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\libs\imgui\src\imgui.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\libs\imgui\src\imgui_demo.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\libs\imgui\src\imgui_draw.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\libs\imgui\src\imgui_tables.cpp" />
+    <ClCompile Include="$(GV_OF)addons\ofxImGui\libs\imgui\src\imgui_widgets.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\ofApp.h" />
+    <ClInclude Include="src\core\Project.h" />
+    <ClInclude Include="src\core\Version.h" />
+    <ClInclude Include="src\modules\fluid\FluidSim.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(GV_OF)libs\openFrameworksCompiled\project\vs\openframeworksLib.vcxproj">
+      <Project>{5837595d-aca9-485c-8e76-729040ce4b0b}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="icon.rc">
+      <AdditionalOptions Condition="'$(Configuration)'=='Debug'">/D_DEBUG %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(GV_OF)libs\openFrameworksCompiled\project\vs</AdditionalIncludeDirectories>
+    </ResourceCompile>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

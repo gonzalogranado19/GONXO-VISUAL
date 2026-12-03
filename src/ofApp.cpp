@@ -1,0 +1,476 @@
+#include "ofApp.h"
+#include "core/Version.h"
+#include "imgui_internal.h"
+
+#include <algorithm>
+#include <cstdint>
+
+namespace {
+
+const char* kViewer = "Visor";
+const char* kProps = "Propiedades";
+const char* kInfo = "Información";
+
+struct OutputPreset {
+	const char* label;
+	int w, h;
+};
+const OutputPreset kOutputPresets[] = {
+	{ "1920 x 1080 (Full HD)", 1920, 1080 },
+	{ "1080 x 1920 (vertical)", 1080, 1920 },
+	{ "3840 x 2160 (4K)", 3840, 2160 },
+	{ "6144 x 3456 (6K 16:9)", 6144, 3456 },
+	{ "5760 x 1080 (3 x Full HD)", 5760, 1080 },
+};
+
+// Ayuda (?) al lado de un control, como los tooltips de Blender.
+void help(const char* text) {
+	ImGui::SameLine();
+	ImGui::TextDisabled("(?)");
+	if (ImGui::BeginItemTooltip()) {
+		ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+		ImGui::TextUnformatted(text);
+		ImGui::PopTextWrapPos();
+		ImGui::EndTooltip();
+	}
+}
+
+bool colorEdit(const char* label, ofFloatColor& c) {
+	float v[3] = { c.r, c.g, c.b };
+	if (!ImGui::ColorEdit3(label, v)) return false;
+	c.set(v[0], v[1], v[2]);
+	return true;
+}
+
+}
+
+//--------------------------------------------------------------
+void ofApp::setup() {
+	ofLogToFile(ofToDataPath("gonxovisual.log"), false);
+	ofLogNotice("GonxoVisual") << gv::kAppName << " " << gv::kVersion << " arrancando";
+	ofSetVerticalSync(true);
+	ofSetFrameRate(60);
+	ofSetEscapeQuitsApp(false);
+	ofDisableArbTex();
+
+	gui.setup(nullptr, false, ImGuiConfigFlags_DockingEnable, true);
+	ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
+
+	pendingW = project.outputWidth;
+	pendingH = project.outputHeight;
+	if (!fluid.setup(project.outputWidth, project.outputHeight, project.fluid.quality)) {
+		setStatus(fluid.lastError(), true);
+	}
+	fluid.reset(project.fluid.seed, project.fluid.sources);
+	lastFrameMs = ofGetElapsedTimeMillis();
+	updateTitle();
+	setStatus("Listo. Espacio: pausa · R: reiniciar · Ctrl+S: guardar");
+}
+
+//--------------------------------------------------------------
+void ofApp::update() {
+	const uint64_t now = ofGetElapsedTimeMillis();
+	float dt = float(now - lastFrameMs) / 1000.0f;
+	lastFrameMs = now;
+	dt = std::min(dt, 1.0f / 30.0f);
+	if (!paused) fluid.update(dt * project.fluid.speed, project.fluid);
+}
+
+//--------------------------------------------------------------
+void ofApp::draw() {
+	ofBackground(24);
+
+	gui.begin();
+	drawMenuBar();
+	const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+	if (!layoutChecked) {
+		buildDefaultLayout(dockspace);
+		layoutChecked = true;
+	}
+	drawViewer();
+	drawProperties();
+	drawInfo();
+	if (showAbout) {
+		ImGui::OpenPopup("Acerca de GonxoVisual");
+		showAbout = false;
+	}
+	if (ImGui::BeginPopupModal("Acerca de GonxoVisual", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+		ImGui::Text("%s %s", gv::kAppName, gv::kVersion);
+		ImGui::TextDisabled("Contenido generativo para pantallas LED y luz.");
+		ImGui::TextDisabled("openFrameworks %d.%d.%d · Dear ImGui %s", OF_VERSION_MAJOR, OF_VERSION_MINOR, OF_VERSION_PATCH, IMGUI_VERSION);
+		if (ImGui::Button("Cerrar", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
+	}
+	gui.end();
+
+	// El fluido se pinta en la textura del visor antes de dibujar la interfaz.
+	if (preview.isAllocated()) fluid.render(preview, project.fluid);
+	gui.draw();
+}
+
+//--------------------------------------------------------------
+void ofApp::exit() {
+	ofLogNotice("GonxoVisual") << "cerrando";
+}
+
+//--------------------------------------------------------------
+void ofApp::keyPressed(int key) {
+	if (ImGui::GetIO().WantTextInput) return;
+	const bool ctrl = ofGetKeyPressed(OF_KEY_CONTROL);
+	if (ctrl && (key == 's' || key == 19)) {
+		saveProject(ofGetKeyPressed(OF_KEY_SHIFT));
+	} else if (ctrl && (key == 'o' || key == 15)) {
+		openProject();
+	} else if (ctrl && (key == 'n' || key == 14)) {
+		newProject();
+	} else if (key == ' ') {
+		paused = !paused;
+	} else if (key == 'r' || key == 'R') {
+		resetSimulation();
+	}
+}
+
+//--------------------------------------------------------------
+void ofApp::buildDefaultLayout(ImGuiID dockspace) {
+	ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
+	if (node && node->IsSplitNode()) return; // ya hay una distribución guardada (imgui.ini)
+	ImGui::DockBuilderRemoveNode(dockspace);
+	ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
+	ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
+	ImGuiID main = dockspace, right = 0, bottom = 0;
+	ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.27f, &right, &main);
+	ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.18f, &bottom, &main);
+	ImGui::DockBuilderDockWindow(kViewer, main);
+	ImGui::DockBuilderDockWindow(kProps, right);
+	ImGui::DockBuilderDockWindow(kInfo, bottom);
+	ImGui::DockBuilderFinish(dockspace);
+}
+
+//--------------------------------------------------------------
+void ofApp::drawMenuBar() {
+	if (!ImGui::BeginMainMenuBar()) return;
+	if (ImGui::BeginMenu("Archivo")) {
+		if (ImGui::MenuItem("Nuevo", "Ctrl+N")) newProject();
+		if (ImGui::MenuItem("Abrir...", "Ctrl+O")) openProject();
+		if (ImGui::MenuItem("Guardar", "Ctrl+S")) saveProject(false);
+		if (ImGui::MenuItem("Guardar como...", "Ctrl+Mayús+S")) saveProject(true);
+		ImGui::Separator();
+		if (ImGui::MenuItem("Salir")) ofExit();
+		ImGui::EndMenu();
+	}
+	if (ImGui::BeginMenu("Render")) {
+		if (ImGui::MenuItem("Exportar fotograma PNG")) exportFrame();
+		ImGui::EndMenu();
+	}
+	if (ImGui::BeginMenu("Simulación")) {
+		if (ImGui::MenuItem(paused ? "Continuar" : "Pausa", "Espacio")) paused = !paused;
+		if (ImGui::MenuItem("Reiniciar", "R")) resetSimulation();
+		if (ImGui::MenuItem("Nueva variación")) {
+			project.fluid.seed = 1 + uint32_t(ofRandom(9999));
+			dirty = true;
+			resetSimulation();
+		}
+		ImGui::EndMenu();
+	}
+	if (ImGui::BeginMenu("Ayuda")) {
+		if (ImGui::MenuItem("Acerca de GonxoVisual")) showAbout = true;
+		ImGui::EndMenu();
+	}
+	ImGui::EndMainMenuBar();
+}
+
+//--------------------------------------------------------------
+void ofApp::drawViewer() {
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+	const bool open = ImGui::Begin(kViewer);
+	ImGui::PopStyleVar();
+	if (!open) {
+		ImGui::End();
+		return;
+	}
+	const ImVec2 avail = ImGui::GetContentRegionAvail();
+	const float aspect = float(project.outputWidth) / float(project.outputHeight);
+	ImVec2 size = avail;
+	if (size.x / std::max(size.y, 1.0f) > aspect) size.x = size.y * aspect;
+	else size.y = size.x / aspect;
+	size.x = std::floor(std::max(size.x, 16.0f));
+	size.y = std::floor(std::max(size.y, 16.0f));
+
+	// La textura del visor sigue el tamaño del panel (nunca mayor que la salida).
+	const float scale = ImGui::GetIO().DisplayFramebufferScale.x > 0 ? ImGui::GetIO().DisplayFramebufferScale.x : 1.0f;
+	glm::ivec2 want(int(std::min(size.x * scale, float(project.outputWidth))), int(std::min(size.y * scale, float(project.outputHeight))));
+	if (!preview.isAllocated() || std::abs(want.x - viewerSize.x) > 2 || std::abs(want.y - viewerSize.y) > 2) {
+		ofFboSettings s;
+		s.width = std::max(want.x, 16);
+		s.height = std::max(want.y, 16);
+		s.internalformat = GL_RGBA;
+		s.textureTarget = GL_TEXTURE_2D;
+		s.useDepth = false;
+		s.numSamples = 0;
+		preview.allocate(s);
+		viewerSize = want;
+	}
+
+	const ImVec2 cursor = ImGui::GetCursorPos();
+	ImGui::SetCursorPos(ImVec2(cursor.x + (avail.x - size.x) * 0.5f, cursor.y + (avail.y - size.y) * 0.5f));
+	const ImTextureID tex = (ImTextureID)(uintptr_t)preview.getTexture().getTextureData().textureID;
+	ImGui::Image(tex, size, ImVec2(0, 1), ImVec2(1, 0));
+
+	// Datos superpuestos en la esquina, como el visor de Blender.
+	ImDrawList* dl = ImGui::GetWindowDrawList();
+	const ImVec2 wp = ImGui::GetWindowPos();
+	const std::string overlay = ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight)
+		+ "  ·  " + ofToString(int(ofGetFrameRate())) + " fps" + (paused ? "  ·  PAUSA" : "");
+	dl->AddText(ImVec2(wp.x + 10, wp.y + ImGui::GetFrameHeight() + 6), IM_COL32(220, 220, 220, 200), overlay.c_str());
+	ImGui::End();
+}
+
+//--------------------------------------------------------------
+void ofApp::drawProperties() {
+	if (!ImGui::Begin(kProps)) {
+		ImGui::End();
+		return;
+	}
+	gv::FluidParams& f = project.fluid;
+	bool changed = false;
+	ImGui::PushItemWidth(-ImGui::GetFontSize() * 9.0f);
+
+	if (ImGui::CollapsingHeader("Estilo", ImGuiTreeNodeFlags_DefaultOpen)) {
+		const auto& pals = gv::fluidPalettes();
+		for (int i = 0; i < int(pals.size()); ++i) {
+			if (i % 3) ImGui::SameLine();
+			const bool sel = f.palette == i;
+			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+			if (ImGui::Button(pals[i].name.c_str(), ImVec2(ImGui::GetFontSize() * 7.0f, 0))) {
+				f.palette = i;
+				f.mainColor = pals[i].c2;
+				f.background = pals[i].bg;
+				f.metal = pals[i].metal;
+				changed = true;
+			}
+			if (sel) ImGui::PopStyleColor();
+		}
+		changed |= colorEdit("Color principal", f.mainColor);
+		changed |= colorEdit("Fondo", f.background);
+	}
+
+	if (ImGui::CollapsingHeader("Movimiento", ImGuiTreeNodeFlags_DefaultOpen)) {
+		const auto& dirs = gv::fluidDirectionNames();
+		if (ImGui::BeginCombo("Dirección", dirs[f.direction].c_str())) {
+			for (int i = 0; i < int(dirs.size()); ++i) {
+				if (ImGui::Selectable(dirs[i].c_str(), f.direction == i)) {
+					f.direction = i;
+					changed = true;
+					resetSimulation();
+				}
+			}
+			ImGui::EndCombo();
+		}
+		changed |= ImGui::SliderFloat("Velocidad", &f.speed, 0.1f, 2.0f, "%.2f");
+		changed |= ImGui::SliderFloat("Gravedad", &f.gravity, 0.0f, 300.0f, "%.0f");
+		changed |= ImGui::SliderFloat("Viscosidad", &f.viscosity, 0.0f, 3.0f, "%.2f");
+		help("Cuánto frena el líquido. Más alto = más espeso.");
+		changed |= ImGui::SliderFloat("Remolinos", &f.curl, 0.0f, 40.0f, "%.1f");
+		changed |= ImGui::SliderFloat("Desvanecimiento", &f.fade, 0.0f, 1.5f, "%.2f");
+	}
+
+	if (ImGui::CollapsingHeader("Fuentes de líquido", ImGuiTreeNodeFlags_DefaultOpen)) {
+		if (ImGui::SliderInt("Número de fuentes", &f.sources, 1, 8)) {
+			changed = true;
+			fluid.reset(f.seed, f.sources);
+		}
+		changed |= ImGui::SliderFloat("Gotas por segundo", &f.rate, 0.1f, 6.0f, "%.2f");
+		changed |= ImGui::SliderFloat("Tamaño de gota", &f.dropSize, 0.3f, 8.0f, "%.2f");
+		changed |= ImGui::SliderFloat("Empuje inicial", &f.push, 0.0f, 600.0f, "%.0f");
+		changed |= ImGui::SliderFloat("Recorrido", &f.wander, 0.0f, 1.0f, "%.2f");
+		help("Cuánto se desplazan las fuentes a lo largo del borde.");
+	}
+
+	if (ImGui::CollapsingHeader("Superficie")) {
+		changed |= ImGui::SliderFloat("Brillo", &f.shine, 0.0f, 3.0f, "%.2f");
+		changed |= ImGui::SliderFloat("Relieve", &f.relief, 0.0f, 40.0f, "%.1f");
+		changed |= ImGui::SliderFloat("Grosor del borde", &f.edge, 0.03f, 0.8f, "%.2f");
+		changed |= ImGui::SliderFloat("Metalizado", &f.metal, 0.0f, 1.0f, "%.2f");
+		changed |= ImGui::SliderFloat("Sombra", &f.shadow, 0.0f, 0.8f, "%.2f");
+		const char* qualities[] = { "Normal", "Alta", "Máxima" };
+		if (ImGui::Combo("Calidad", &f.quality, qualities, 3)) {
+			changed = true;
+			applyOutputSize();
+		}
+		help("Resolución de la simulación. Máxima da más detalle y gasta más tarjeta gráfica.");
+	}
+
+	if (ImGui::CollapsingHeader("Salida", ImGuiTreeNodeFlags_DefaultOpen)) {
+		if (ImGui::BeginCombo("Preajuste", "Elegir...")) {
+			for (const auto& p : kOutputPresets) {
+				if (ImGui::Selectable(p.label)) {
+					pendingW = p.w;
+					pendingH = p.h;
+				}
+			}
+			ImGui::EndCombo();
+		}
+		ImGui::InputInt("Ancho (px)", &pendingW, 0, 0);
+		ImGui::InputInt("Alto (px)", &pendingH, 0, 0);
+		pendingW = ofClamp(pendingW, 16, 16384);
+		pendingH = ofClamp(pendingH, 16, 16384);
+		const bool differs = pendingW != project.outputWidth || pendingH != project.outputHeight;
+		ImGui::BeginDisabled(!differs);
+		if (ImGui::Button("Aplicar resolución")) {
+			project.outputWidth = pendingW;
+			project.outputHeight = pendingH;
+			changed = true;
+			applyOutputSize();
+		}
+		ImGui::EndDisabled();
+		ImGui::Spacing();
+		if (ImGui::Button("Exportar fotograma PNG", ImVec2(-1, 0))) exportFrame();
+		ImGui::TextDisabled("Se guarda en la carpeta data/renders");
+	}
+
+	if (ImGui::CollapsingHeader("Simulación", ImGuiTreeNodeFlags_DefaultOpen)) {
+		if (ImGui::Button(paused ? "Continuar" : "Pausa")) paused = !paused;
+		ImGui::SameLine();
+		if (ImGui::Button("Reiniciar")) resetSimulation();
+		ImGui::SameLine();
+		if (ImGui::Button("Nueva variación")) {
+			f.seed = 1 + uint32_t(ofRandom(9999));
+			changed = true;
+			resetSimulation();
+		}
+		ImGui::TextDisabled("Variación #%u", f.seed);
+	}
+
+	ImGui::PopItemWidth();
+	if (changed && !dirty) {
+		dirty = true;
+		updateTitle();
+	}
+	ImGui::End();
+}
+
+//--------------------------------------------------------------
+void ofApp::drawInfo() {
+	if (!ImGui::Begin(kInfo)) {
+		ImGui::End();
+		return;
+	}
+	const glm::ivec2 s = fluid.simSize(), d = fluid.dyeSize();
+	ImGui::TextDisabled("%s %s  ·  simulación %dx%d  ·  tinta %dx%d  ·  visor %dx%d  ·  %.0f fps",
+		gv::kAppName, gv::kVersion, s.x, s.y, d.x, d.y, viewerSize.x, viewerSize.y, ofGetFrameRate());
+	ImGui::Separator();
+	ImGui::BeginChild("mensajes");
+	for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
+		if (it->error) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", it->text.c_str());
+		else ImGui::TextUnformatted(it->text.c_str());
+	}
+	ImGui::EndChild();
+	ImGui::End();
+}
+
+//--------------------------------------------------------------
+void ofApp::setStatus(const std::string& text, bool isError) {
+	messages.push_back({ ofGetTimestampString("%H:%M:%S") + "  " + text, isError });
+	while (messages.size() > 200) messages.pop_front();
+	if (isError) ofLogError("GonxoVisual") << text;
+	else ofLogNotice("GonxoVisual") << text;
+}
+
+void ofApp::updateTitle() {
+	std::string name = projectPath.empty() ? "Sin título" : ofFilePath::getFileName(projectPath);
+	ofSetWindowTitle(std::string(gv::kAppName) + " " + gv::kVersion + " - " + name + (dirty ? " *" : ""));
+}
+
+void ofApp::resetSimulation() {
+	fluid.reset(project.fluid.seed, project.fluid.sources);
+}
+
+void ofApp::applyOutputSize() {
+	if (!fluid.setup(project.outputWidth, project.outputHeight, project.fluid.quality)) {
+		setStatus(fluid.lastError(), true);
+		return;
+	}
+	resetSimulation();
+	viewerSize = { 0, 0 };
+	setStatus("Salida " + ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight));
+}
+
+//--------------------------------------------------------------
+void ofApp::newProject() {
+	project = gv::ProjectData();
+	projectPath.clear();
+	dirty = false;
+	pendingW = project.outputWidth;
+	pendingH = project.outputHeight;
+	applyOutputSize();
+	updateTitle();
+	setStatus("Proyecto nuevo");
+}
+
+void ofApp::openProject() {
+	ofFileDialogResult r = ofSystemLoadDialog("Abrir proyecto de GonxoVisual");
+	if (!r.bSuccess) return;
+	gv::ProjectData loaded;
+	std::string error;
+	if (!gv::loadProject(r.getPath(), loaded, error)) {
+		setStatus(error, true);
+		return;
+	}
+	project = loaded;
+	projectPath = r.getPath();
+	dirty = false;
+	pendingW = project.outputWidth;
+	pendingH = project.outputHeight;
+	applyOutputSize();
+	updateTitle();
+	setStatus("Abierto " + projectPath);
+}
+
+void ofApp::saveProject(bool saveAs) {
+	std::string path = projectPath;
+	if (saveAs || path.empty()) {
+		ofFileDialogResult r = ofSystemSaveDialog("proyecto.gonxo", "Guardar proyecto de GonxoVisual");
+		if (!r.bSuccess) return;
+		path = r.getPath();
+		if (ofFilePath::getFileExt(path) != "gonxo") path += ".gonxo";
+	}
+	std::string error;
+	if (!gv::saveProject(path, project, error)) {
+		setStatus(error, true);
+		return;
+	}
+	projectPath = path;
+	dirty = false;
+	updateTitle();
+	setStatus("Guardado " + projectPath);
+}
+
+//--------------------------------------------------------------
+void ofApp::exportFrame() {
+	GLint maxSize = 0;
+	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
+	if (project.outputWidth > maxSize || project.outputHeight > maxSize) {
+		setStatus("La tarjeta gráfica no admite " + ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight)
+			+ " (máximo " + ofToString(maxSize) + ")", true);
+		return;
+	}
+	ofFboSettings s;
+	s.width = project.outputWidth;
+	s.height = project.outputHeight;
+	s.internalformat = GL_RGBA;
+	s.textureTarget = GL_TEXTURE_2D;
+	s.useDepth = false;
+	s.numSamples = 0;
+	ofFbo out;
+	out.allocate(s);
+	fluid.render(out, project.fluid);
+	ofPixels px;
+	out.readToPixels(px);
+	px.mirror(true, false); // OpenGL guarda las filas de abajo arriba
+	px.setNumChannels(3);
+	ofDirectory::createDirectory(ofToDataPath("renders"), false, true);
+	const std::string file = "renders/gonxo_" + ofGetTimestampString("%Y%m%d_%H%M%S") + "_"
+		+ ofToString(project.outputWidth) + "x" + ofToString(project.outputHeight) + ".png";
+	if (ofSaveImage(px, file)) setStatus("Exportado " + ofToDataPath(file, true));
+	else setStatus("No se pudo guardar " + file, true);
+}

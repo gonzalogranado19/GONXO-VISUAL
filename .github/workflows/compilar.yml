@@ -1,0 +1,64 @@
+# Compila GonxoVisual en un Windows de GitHub en cada cambio y guarda el ZIP del programa.
+# Al subir una etiqueta vX.Y.Z (por ejemplo v0.1.0) además publica una "Release" descargable.
+name: Compilar
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    # windows-2022 trae Visual Studio 2022 (toolset v143), el que usa openFrameworks 0.12.1
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Caché de dependencias (openFrameworks + ofxImGui)
+        uses: actions/cache@v4
+        with:
+          path: external
+          key: deps-${{ hashFiles('scripts/setup.ps1') }}-v1
+
+      - name: Preparar dependencias
+        shell: pwsh
+        run: ./scripts/setup.ps1
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Compilar (Release x64)
+        run: msbuild GonxoVisual.sln /m /p:Configuration=Release /p:Platform=x64 /v:minimal
+
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          $name = "GonxoVisual-${{ github.ref_name }}".Replace('/', '-')
+          $dist = "dist/$name"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item bin/GonxoVisual.exe $dist/
+          Get-ChildItem bin -Filter *.dll | Copy-Item -Destination $dist/
+          Copy-Item -Recurse bin/data $dist/data
+          Copy-Item README.md, CHANGELOG.md $dist/
+          Compress-Archive -Path "$dist/*" -DestinationPath "dist/$name.zip"
+          "ZIP=dist/$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Guardar el programa compilado
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.ZIP }}
+          retention-days: 30
+
+      - name: Publicar versión
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ZIP }}
+          generate_release_notes: true

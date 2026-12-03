@@ -1,0 +1,55 @@
+# GonxoVisual
+
+Programa propio para crear contenido visual generativo en Windows: pantallas LED (hasta 6K y más),
+ambilight y piezas reactivas al sonido. Se construye con nodos al estilo Blender y se anima con una
+línea de tiempo al estilo After Effects. Toma las ideas de Oceanode (Playmodes) pero es una base propia.
+
+**Versión actual: 0.1.0** · ventana con visor, fluido líquido, exportación PNG a cualquier resolución.
+La especificación completa está en [docs/especificacion.md](docs/especificacion.md).
+
+## Descargar el programa (sin compilar)
+
+Cada vez que se sube un cambio, GitHub compila el programa solo:
+
+1. En GitHub, abre la pestaña **Actions** y entra en la última ejecución con el círculo verde.
+2. Abajo, en **Artifacts**, descarga el ZIP `GonxoVisual-...`.
+3. Descomprímelo y abre `GonxoVisual.exe`.
+
+Las versiones publicadas (v0.1.0, v0.2.0…) están en la sección **Releases** del repositorio.
+
+## Compilar en tu ordenador
+
+Requisitos: Windows 10/11 de 64 bits y Visual Studio 2022 con «Desarrollo para el escritorio con C++».
+
+1. Doble clic en `scripts\compilar.bat`. La primera vez descarga openFrameworks (unos 700 MB)
+   y compila todo: tarda entre 10 y 20 minutos. Las siguientes, mucho menos.
+2. El programa queda en `bin\GonxoVisual.exe`.
+
+También puedes abrir `GonxoVisual.sln` en Visual Studio (después de ejecutar `scripts\setup.ps1`
+o `compilar.bat` una vez), elegir **Release** y **x64** y pulsar F5.
+
+## Uso rápido
+
+| Tecla | Acción |
+| --- | --- |
+| Espacio | Pausa / continuar |
+| R | Reiniciar la simulación |
+| Ctrl+N / Ctrl+O / Ctrl+S | Nuevo / abrir / guardar proyecto (`.gonxo`) |
+
+Los paneles se pueden arrastrar y acoplar donde quieras; la distribución se recuerda.
+Los PNG exportados se guardan en `bin\data\renders`.
+
+## Estructura
+
+| Carpeta | Contenido |
+| --- | --- |
+| `src/` | Código de GonxoVisual (`core/` base, `modules/` un módulo por tipo de efecto) |
+| `scripts/` | `setup.ps1` descarga dependencias, `compilar.bat` compila |
+| `tools/` | `generar_vcxproj.py` regenera el proyecto de Visual Studio al añadir archivos |
+| `docs/` | Especificación y documentación |
+| `external/` | openFrameworks y ofxImGui descargados (no se suben a GitHub) |
+| `.github/workflows/` | Compilación automática en GitHub |
+
+## Tecnología
+
+C++17 · openFrameworks 0.12.1 · Dear ImGui (ofxImGui) · OpenGL 3.3 · Visual Studio 2022 (v143).
