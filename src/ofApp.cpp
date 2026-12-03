@@ -278,17 +278,24 @@ void ofApp::drawProperties() {
 		changed |= colorEdit("Fondo", f.background);
 	}
 
+	if (ImGui::CollapsingHeader("Emisores", ImGuiTreeNodeFlags_DefaultOpen)) {
+		changed |= emitters.panel(f, outputAspect());
+	}
+
+	if (ImGui::CollapsingHeader("Gravedad", ImGuiTreeNodeFlags_DefaultOpen)) {
+		changed |= gv::angleDial("Ángulo", f.gravityAngle);
+		help("Hacia dónde cae el líquido: 270° abajo, 90° arriba, 0° derecha, 180° izquierda. "
+		     "El líquido desaparece por el borde hacia el que cae.");
+		changed |= ImGui::SliderFloat("Fuerza", &f.gravity, 0.0f, 300.0f, "%.0f");
+		help("Lo rápido que cae. 0 = flota.");
+	}
+
 	if (ImGui::CollapsingHeader("Movimiento", ImGuiTreeNodeFlags_DefaultOpen)) {
 		changed |= ImGui::SliderFloat("Velocidad", &f.speed, 0.1f, 2.0f, "%.2f");
 		changed |= ImGui::SliderFloat("Viscosidad", &f.viscosity, 0.0f, 3.0f, "%.2f");
 		help("Cuánto frena el líquido. Más alto = más espeso.");
 		changed |= ImGui::SliderFloat("Remolinos", &f.curl, 0.0f, 40.0f, "%.1f");
 		changed |= ImGui::SliderFloat("Desvanecimiento", &f.fade, 0.0f, 1.5f, "%.2f");
-	}
-
-	if (ImGui::CollapsingHeader("Gravedad", ImGuiTreeNodeFlags_DefaultOpen)) {
-		changed |= ImGui::SliderFloat("Ángulo", &f.gravityAngle, 0.0f, 360.0f, "%.0f");
-		changed |= ImGui::SliderFloat("Fuerza", &f.gravity, 0.0f, 300.0f, "%.0f");
 	}
 
 	if (ImGui::CollapsingHeader("Superficie")) {
@@ -347,10 +354,7 @@ void ofApp::drawProperties() {
 	}
 
 	ImGui::PopItemWidth();
-	if (changed && !dirty) {
-		dirty = true;
-		updateTitle();
-	}
+	if (changed) markChanged();
 	ImGui::End();
 }
 

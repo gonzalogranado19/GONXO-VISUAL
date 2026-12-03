@@ -1,6 +1,8 @@
 #include "EmitterEditor.h"
+#include "imgui_stdlib.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 
@@ -75,6 +77,61 @@ std::string nextName(const FluidParams& f) {
 		const std::string name = "Emisor " + std::to_string(n);
 		if (!nameUsed(f, name)) return name;
 	}
+}
+
+// Ayuda (?) al lado de un control, como los tooltips de Blender.
+void help(const char* text) {
+	ImGui::SameLine();
+	ImGui::TextDisabled("(?)");
+	if (ImGui::BeginItemTooltip()) {
+		ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+		ImGui::TextUnformatted(text);
+		ImGui::PopTextWrapPos();
+		ImGui::EndTooltip();
+	}
+}
+
+void tooltip(const char* text) {
+	if (ImGui::BeginItemTooltip()) {
+		ImGui::TextUnformatted(text);
+		ImGui::EndTooltip();
+	}
+}
+
+// Ojo de visibilidad, como en el Outliner de Blender.
+bool eyeToggle(const char* id, bool& visible) {
+	const float s = ImGui::GetFrameHeight();
+	const ImVec2 p = ImGui::GetCursorScreenPos();
+	const bool pressed = ImGui::InvisibleButton(id, ImVec2(s, s));
+	if (pressed) visible = !visible;
+	const bool hot = ImGui::IsItemHovered();
+	ImDrawList* dl = ImGui::GetWindowDrawList();
+	const ImU32 col = ImGui::GetColorU32(visible ? ImGuiCol_Text : ImGuiCol_TextDisabled, hot ? 1.0f : 0.85f);
+	const float cx = p.x + s * 0.5f, cy = p.y + s * 0.5f, w = s * 0.36f, h = s * 0.2f;
+	if (visible) {
+		dl->PathLineTo(ImVec2(cx - w, cy));
+		dl->PathBezierCubicCurveTo(ImVec2(cx - w * 0.5f, cy - h * 1.6f), ImVec2(cx + w * 0.5f, cy - h * 1.6f), ImVec2(cx + w, cy));
+		dl->PathBezierCubicCurveTo(ImVec2(cx + w * 0.5f, cy + h * 1.6f), ImVec2(cx - w * 0.5f, cy + h * 1.6f), ImVec2(cx - w, cy));
+		dl->PathStroke(col, ImDrawFlags_Closed, 1.5f);
+		dl->AddCircleFilled(ImVec2(cx, cy), h * 0.75f, col);
+	} else {
+		// Ojo cerrado: el párpado y tres pestañas.
+		dl->PathLineTo(ImVec2(cx - w, cy - h * 0.3f));
+		dl->PathBezierCubicCurveTo(ImVec2(cx - w * 0.5f, cy + h * 1.1f), ImVec2(cx + w * 0.5f, cy + h * 1.1f), ImVec2(cx + w, cy - h * 0.3f));
+		dl->PathStroke(col, ImDrawFlags_None, 1.5f);
+		for (float k : { -0.55f, 0.0f, 0.55f }) {
+			dl->AddLine(ImVec2(cx + k * w, cy + h * 0.55f), ImVec2(cx + k * w * 1.25f, cy + h * 1.5f), col, 1.0f);
+		}
+	}
+	tooltip(visible ? "Visible: suelta líquido (H oculta)" : "Oculto (Alt+H muestra todos)");
+	return pressed;
+}
+
+bool colorEdit(const char* label, ofFloatColor& c) {
+	float v[3] = { c.r, c.g, c.b };
+	if (!ImGui::ColorEdit3(label, v)) return false;
+	c.set(v[0], v[1], v[2]);
+	return true;
 }
 
 // Nombre para una copia, como Blender: "Emisor 1" -> "Emisor 1.001".
@@ -433,6 +490,215 @@ void EmitterEditor::reset(const FluidParams& f) {
 	grabbing = false;
 	drag = Drag::None;
 	renaming = -1;
+}
+
+//--------------------------------------------------------------
+bool angleDial(const char* label, float& degrees) {
+	ImGui::PushID(label);
+	ImGuiIO& io = ImGui::GetIO();
+	const float h = ImGui::GetFrameHeight();
+	const float r = h * 0.95f;
+	const ImVec2 p = ImGui::GetCursorScreenPos();
+	ImGui::InvisibleButton("dial", ImVec2(r * 2.0f, r * 2.0f));
+	const bool active = ImGui::IsItemActive(), hot = ImGui::IsItemHovered();
+	const glm::vec2 c(p.x + r, p.y + r);
+	bool changed = false;
+	if (active) {
+		const float dx = io.MousePos.x - c.x, dy = c.y - io.MousePos.y;
+		if (dx * dx + dy * dy > 9.0f) {
+			float a = glm::degrees(std::atan2(dy, dx));
+			if (io.KeyCtrl) a = std::round(a / 15.0f) * 15.0f;
+			a = wrap360(a);
+			if (a != degrees) {
+				degrees = a;
+				changed = true;
+			}
+		}
+	}
+	if (hot || active) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+	tooltip("Arrastra para girar (Ctrl: pasos de 15°)");
+
+	ImDrawList* dl = ImGui::GetWindowDrawList();
+	dl->AddCircleFilled(iv(c), r, ImGui::GetColorU32(active ? ImGuiCol_FrameBgActive : hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg));
+	for (int k = 0; k < 4; ++k) {
+		const glm::vec2 d = screenDir(k * 90.0f);
+		dl->AddLine(iv(c + d * (r - 4.0f)), iv(c + d * r), ImGui::GetColorU32(ImGuiCol_TextDisabled), 1.0f);
+	}
+	const glm::vec2 d = screenDir(degrees);
+	const ImU32 needle = ImGui::GetColorU32(ImGuiCol_SliderGrabActive);
+	dl->AddLine(iv(c), iv(c + d * (r - 3.0f)), needle, 2.0f);
+	dl->AddCircleFilled(iv(c + d * (r - 3.0f)), 3.0f, needle);
+	dl->AddCircleFilled(iv(c), 2.0f, needle);
+
+	// Casilla numérica al lado, centrada en altura con el dial.
+	ImGui::SameLine();
+	ImGui::SetCursorPosY(ImGui::GetCursorPosY() + r - h * 0.5f);
+	float v = degrees;
+	if (ImGui::DragFloat(label, &v, 1.0f, 0.0f, 360.0f, "%.0f°", ImGuiSliderFlags_WrapAround)) {
+		degrees = wrap360(v);
+		changed = true;
+	}
+	ImGui::PopID();
+	return changed;
+}
+
+//--------------------------------------------------------------
+bool EmitterEditor::panel(FluidParams& f, float aspect) {
+	bool changed = false;
+	if (!hasSelection(f)) selected = -1;
+	if (renaming >= int(f.emitters.size())) renaming = -1;
+
+	// Lista de emisores, como el Outliner: nombre (doble clic para renombrar), ojo y solo.
+	const float row = ImGui::GetFrameHeight();
+	const int rows = std::clamp(int(f.emitters.size()), 3, 8);
+	const ImGuiTableFlags flags = ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY;
+	if (ImGui::BeginTable("lista_emisores", 3, flags, ImVec2(0.0f, (row + 2.0f) * (rows + 1) + 4.0f))) {
+		ImGui::TableSetupScrollFreeze(0, 1);
+		ImGui::TableSetupColumn("Emisor", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("Ver", ImGuiTableColumnFlags_WidthFixed, row);
+		ImGui::TableSetupColumn("Solo", ImGuiTableColumnFlags_WidthFixed);
+		ImGui::TableHeadersRow();
+		for (int i = 0; i < int(f.emitters.size()); ++i) {
+			Emitter& e = f.emitters[i];
+			ImGui::PushID(int(e.seed));
+			ImGui::TableNextRow();
+			ImGui::TableSetColumnIndex(0);
+			ImGui::AlignTextToFramePadding();
+			if (renaming == i) {
+				if (renameFocus) {
+					ImGui::SetKeyboardFocusHere();
+					renameFocus = false;
+				}
+				ImGui::SetNextItemWidth(-FLT_MIN);
+				const std::string before = e.name;
+				ImGui::InputText("##nombre", &e.name, ImGuiInputTextFlags_AutoSelectAll);
+				changed |= e.name != before;
+				if (ImGui::IsItemDeactivated()) {
+					if (e.name.empty()) e.name = before.empty() ? "Emisor" : before;
+					renaming = -1;
+				}
+			} else {
+				if (!e.enabled) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+				const std::string label = std::string(e.type == Emitter::Line ? "/  " : "o  ") + e.name;
+				if (ImGui::Selectable(label.c_str(), selected == i, ImGuiSelectableFlags_AllowDoubleClick)) {
+					selected = i;
+					grabbing = false;
+					if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+						renaming = i;
+						renameFocus = true;
+					}
+				}
+				if (!e.enabled) ImGui::PopStyleColor();
+				tooltip("Clic: seleccionar · Doble clic: cambiar el nombre");
+			}
+			ImGui::TableSetColumnIndex(1);
+			if (eyeToggle("##ver", e.enabled)) {
+				changed = true;
+				if (!e.enabled && selected == i) grabbing = false;
+			}
+			ImGui::TableSetColumnIndex(2);
+			changed |= ImGui::Checkbox("##solo", &e.solo);
+			tooltip("Solo: si hay alguno marcado, solo sueltan líquido los marcados");
+			ImGui::PopID();
+		}
+		ImGui::EndTable();
+	}
+
+	const float gap = ImGui::GetStyle().ItemSpacing.x;
+	const float bw = std::max((ImGui::GetContentRegionAvail().x - gap * 3.0f) / 4.0f, 10.0f);
+	if (ImGui::Button("+ Punto", ImVec2(bw, 0))) changed |= add(f, Emitter::Point, { 0.5f, 0.5f }, aspect);
+	tooltip("Añadir un emisor punto en el centro (en el visor: Mayús+A)");
+	ImGui::SameLine();
+	if (ImGui::Button("+ Línea", ImVec2(bw, 0))) changed |= add(f, Emitter::Line, { 0.5f, 0.5f }, aspect);
+	tooltip("Añadir un emisor línea en el centro (en el visor: Mayús+A)");
+	ImGui::SameLine();
+	ImGui::BeginDisabled(!hasSelection(f));
+	if (ImGui::Button("Duplicar", ImVec2(bw, 0))) changed |= duplicateSelected(f);
+	tooltip("Duplicar el emisor seleccionado (en el visor: Mayús+D)");
+	ImGui::SameLine();
+	if (ImGui::Button("Borrar", ImVec2(bw, 0))) changed |= deleteSelected(f);
+	tooltip("Borrar el emisor seleccionado (en el visor: X o Supr)");
+	ImGui::EndDisabled();
+
+	if (!hasSelection(f)) {
+		ImGui::Spacing();
+		ImGui::TextDisabled(f.emitters.empty() ? "No hay emisores. Pon el ratón en el visor y pulsa Mayús+A."
+		                                       : "Selecciona un emisor en el visor o en la lista.");
+		return changed;
+	}
+	ImGui::Spacing();
+	ImGui::SeparatorText(f.emitters[selected].name.c_str());
+	changed |= emitterProperties(f.emitters[selected], aspect);
+	return changed;
+}
+
+//--------------------------------------------------------------
+bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
+	bool changed = false;
+	ImGui::PushItemWidth(-ImGui::GetFontSize() * 11.0f);
+
+	const std::string before = e.name;
+	ImGui::InputText("Nombre", &e.name);
+	changed |= e.name != before;
+	if (ImGui::IsItemDeactivated() && e.name.empty()) {
+		e.name = "Emisor";
+		changed = true;
+	}
+
+	int type = e.type;
+	const char* types[] = { "Punto", "Línea" };
+	if (ImGui::Combo("Tipo", &type, types, 2) && type != e.type) {
+		if (type == Emitter::Line) {
+			const Emitter line = makeEmitter(Emitter::Line, e.a, e.angle, aspect, e.seed);
+			e.a = line.a;
+			e.b = line.b;
+		} else {
+			e.a = (e.a + e.b) * 0.5f;
+			e.b = e.a;
+		}
+		e.type = type;
+		changed = true;
+	}
+	help("Punto: las gotas salen de un sitio.\nLínea: salen repartidas a lo largo de un segmento.");
+
+	const ImGuiSliderFlags keep = ImGuiSliderFlags_AlwaysClamp; // sin salirse del rango
+	if (e.type == Emitter::Line) {
+		changed |= ImGui::DragFloat2("Inicio", &e.a.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
+		help("Extremo de la línea (X, Y). 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor.");
+		changed |= ImGui::DragFloat2("Final", &e.b.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
+		help("El otro extremo de la línea.");
+	} else {
+		if (ImGui::DragFloat2("Posición", &e.a.x, 0.002f, 0.0f, 1.0f, "%.3f", keep)) {
+			e.b = e.a;
+			changed = true;
+		}
+		help("X, Y dentro de la imagen. 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor (o G).");
+	}
+
+	changed |= angleDial("Dirección", e.angle);
+	help("Hacia dónde salen las gotas: 0° derecha, 90° arriba, 180° izquierda, 270° abajo. "
+	     "En el visor, arrastra la punta de la flecha (Ctrl: pasos de 15°).");
+	changed |= ImGui::SliderFloat("Apertura", &e.spread, 0.0f, 180.0f, "%.0f°", keep);
+	help("Ancho del chorro. 0° = todas las gotas en la misma dirección.");
+	changed |= ImGui::SliderFloat("Empuje", &e.push, 0.0f, kPushReference, "%.0f");
+	help("Fuerza con la que salen las gotas. Es la longitud de la flecha en el visor.");
+	changed |= ImGui::SliderFloat("Gotas por segundo", &e.rate, 0.1f, 30.0f, "%.1f", ImGuiSliderFlags_Logarithmic | keep);
+	help("Cuántas gotas suelta el emisor cada segundo.");
+	changed |= ImGui::SliderFloat("Tamaño de gota", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
+	help("Es el círculo que se ve alrededor del emisor punto.");
+	changed |= ImGui::SliderFloat("Variación tamaño", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
+	help("0 = todas las gotas iguales; 1 = unas mucho más grandes que otras.");
+	changed |= ImGui::SliderFloat("Recorrido", &e.wanderAmount, 0.0f, 1.0f, "%.2f", keep);
+	help(e.type == Emitter::Line
+		? "0 = gotas por toda la línea. Más alto = salen de un punto que va y viene de punta a punta."
+		: "Cuánto se balancea el punto de lado a lado (la línea fina del visor).");
+	changed |= ImGui::SliderFloat("Vel. recorrido", &e.wanderSpeed, 0.0f, 5.0f, "%.2f", keep);
+	help("Lo rápido que va y viene el recorrido.");
+	changed |= colorEdit("Color", e.color);
+	help("Color de las gotas. Se nota en los estilos que tiñen cada gota (Iridiscente, Perla).");
+
+	ImGui::PopItemWidth();
+	return changed;
 }
 
 }
