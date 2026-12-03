@@ -61,6 +61,8 @@ Fase 1 Base y fluidos (render 6K) → Fase 2 Luz y sonido (ambilight, nodo Audio
 (capas, keyframes, gráficas, expresiones) → Fase 4 Crecer (cola de render, grupos de nodos, módulos).
 Estado: **0.1.0** = ventana, visor, fluido, exportación PNG, proyectos (compila en el PC de Gonzalo).
 v0.2 – emisores en el visor (`docs/plan-v0.2.md`): hecha en la rama `feature/emisores`, pendiente de unir a main.
-**Siguiente: v0.3 – tinta y disparos**, ver `docs/plan-v0.3.md`: acercarse al vídeo de referencia de Gonzalo
-(tinta luminosa, disparos de color, color en los bordes). Gonzalo eligió hacer el efecto antes que los nodos.
-Después: v0.4 editor de nodos, v0.5 línea de tiempo con keyframes, y render de secuencia/vídeo 6K.
+v0.3 – tinta y disparos (`docs/plan-v0.3.md`): hecha en la rama `feature/tinta-disparos`.
+**Siguiente: v0.4 – editor de nodos**, ver `docs/plan-v0.4.md` (rama `feature/editor-nodos`): panel Nodos como
+Blender; osciladores y otros nodos de control mueven cualquier parámetro del fluido o de un emisor.
+Gonzalo eligió los nodos antes que la línea de tiempo.
+Después: v0.5 línea de tiempo con keyframes, y render de secuencia/vídeo 6K.
