@@ -53,7 +53,7 @@
       <PreprocessorDefinitions>ofxAddons_ENABLE_IMGUI;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <WarningLevel>Level3</WarningLevel>
-      <AdditionalIncludeDirectories>$(ProjectDir)src;$(GV_OF)addons\ofxImGui\src;$(GV_OF)addons\ofxImGui\libs\imgui\src;$(GV_OF)addons\ofxImGui\libs\imgui\backends;$(GV_OF)addons\ofxImGui\libs\imgui\extras;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(GV_OF)addons\ofxImGui\src;$(GV_OF)addons\ofxImGui\libs\imgui;$(GV_OF)addons\ofxImGui\libs\imgui\src;$(GV_OF)addons\ofxImGui\libs\imgui\backends;$(GV_OF)addons\ofxImGui\libs\imgui\extras;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <CompileAs>CompileAsCpp</CompileAs>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <ObjectFileName>$(IntDir)%(Filename).obj</ObjectFileName>
@@ -76,7 +76,7 @@
       <PreprocessorDefinitions>ofxAddons_ENABLE_IMGUI;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <WarningLevel>Level3</WarningLevel>
-      <AdditionalIncludeDirectories>$(ProjectDir)src;$(GV_OF)addons\ofxImGui\src;$(GV_OF)addons\ofxImGui\libs\imgui\src;$(GV_OF)addons\ofxImGui\libs\imgui\backends;$(GV_OF)addons\ofxImGui\libs\imgui\extras;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(GV_OF)addons\ofxImGui\src;$(GV_OF)addons\ofxImGui\libs\imgui;$(GV_OF)addons\ofxImGui\libs\imgui\src;$(GV_OF)addons\ofxImGui\libs\imgui\backends;$(GV_OF)addons\ofxImGui\libs\imgui\extras;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <CompileAs>CompileAsCpp</CompileAs>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <ObjectFileName>$(IntDir)%(Filename).obj</ObjectFileName>

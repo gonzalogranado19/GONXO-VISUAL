@@ -59,5 +59,6 @@ Léela antes de añadir funciones grandes.
 
 Fase 1 Base y fluidos (render 6K) → Fase 2 Luz y sonido (ambilight, nodo Audio) → Fase 3 Línea de tiempo
 (capas, keyframes, gráficas, expresiones) → Fase 4 Crecer (cola de render, grupos de nodos, módulos).
-Estado: **0.1.0** = ventana, visor, fluido, exportación PNG, proyectos. Siguiente: editor de nodos mínimo
-y render de secuencia/vídeo 6K.
+Estado: **0.1.0** = ventana, visor, fluido, exportación PNG, proyectos (compila en el PC de Gonzalo).
+**Siguiente: v0.2 – emisores en el visor**, ver `docs/plan-v0.2.md` (plan acordado con Gonzalo, prioridad máxima).
+Después: v0.3 línea de tiempo con keyframes, v0.4 editor de nodos, y render de secuencia/vídeo 6K.
