@@ -46,6 +46,7 @@ ImU32 headerColor(const std::string& category) {
 	if (category == "Conversor") return IM_COL32(36, 98, 131, 255);
 	if (category == "Color") return IM_COL32(110, 104, 34, 255);
 	if (category == "Generador") return IM_COL32(29, 114, 94, 255);
+	if (category == "Composición") return IM_COL32(48, 96, 52, 255); // verde de las imágenes, como en Blender
 	if (category == "Salida") return IM_COL32(99, 24, 36, 255);
 	return IM_COL32(80, 80, 80, 255);
 }
@@ -1030,7 +1031,7 @@ bool NodeEditor::deleteSelected(NodeGraph& g, NodeHost& host) {
 		selected.erase(id);
 		changed = true;
 	}
-	if (blocked) message = "Fluido y Salida no se pueden borrar: siempre hay uno de cada";
+	if (blocked) message = "La Salida y el último Fluido no se pueden borrar: una composición siempre tiene uno de cada";
 	return changed;
 }
 
@@ -1042,7 +1043,7 @@ bool NodeEditor::duplicateSelected(NodeGraph& g, const NodeRegistry& reg, NodeHo
 		if (t && !t->unique && host.canDuplicate(n)) sources.push_back(n.id);
 	}
 	if (sources.empty()) {
-		if (!selected.empty()) message = "Fluido y Salida no se pueden duplicar";
+		if (!selected.empty()) message = "La Salida no se puede duplicar";
 		return false;
 	}
 	std::map<int, int> copies;

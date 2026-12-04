@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FluidSim.h"
+#include "core/Project.h"
 #include "core/anim/Animation.h"
 #include "core/nodes/NodeGraph.h"
 
@@ -14,17 +15,17 @@ namespace gv {
 class EmitterEditor;
 
 // Nodos del módulo de fluidos:
-//   Fluido  (uno): la simulación. Entrada «Emisores» y una entrada por parámetro. Salida «Imagen».
+//   Fluido  (uno por Fluido de la composición): su simulación. Entrada «Emisores» y una por parámetro. Salida «Imagen».
 //   Emisor  (uno por emisor del visor): sus parámetros. Salida «Emisor», que se conecta a Fluido › Emisores.
-//   Salida  (una): lo que se ve en el visor y lo que se exporta.
-// Los valores sin cable son los del proyecto (los mismos que el panel Propiedades), no del nodo.
+//   Mezclar imágenes: junta dos imágenes (Fondo y Encima) con un modo de fusión, como el nodo Mix de Blender.
+//   Salida  (una): lo que se ve en el visor y lo que se exporta, con el Fondo de la composición.
+// Los valores sin cable son los de la composición (los mismos que el panel Propiedades), no del nodo.
 std::vector<NodeType> fluidNodeTypes();
 
 // Parámetros que se pueden mover con nodos.
 struct FluidParamDef {
 	SocketDef socket;
 	float* (*number)(FluidParams&) = nullptr;
-	ofFloatColor* (*color)(FluidParams&) = nullptr;
 };
 struct EmitterParamDef {
 	SocketDef socket;
@@ -39,42 +40,77 @@ const std::vector<EmitterParamDef>& emitterParamDefs();
 std::string emitterParamLabel(const Emitter& e, const std::string& key, bool shortForm);
 bool emitterParamUsed(const Emitter& e, const std::string& key);
 
-// Resultado de evaluar los nodos en un instante.
-struct FluidDrive {
-	FluidParams live;                // lo que usa la simulación ahora (los emisores sin conectar, apagados)
-	bool imageConnected = true;      // Fluido › Imagen llega a la Salida
-	std::set<std::string> driven;    // parámetros del fluido que mueve un cable
-	std::map<uint32_t, std::set<std::string>> emitterDriven; // por semilla de emisor
-	std::set<uint32_t> active;       // emisores conectados a Fluido › Emisores
+// Lo que llega a la Salida: un árbol de imágenes (Fluidos juntados con Mezclar imágenes).
+struct ImageOp {
+	enum Kind { Fluid, Mix };
+	Kind kind = Fluid;
+	uint32_t fluid = 0;      // Fluid: qué Fluido
+	int a = -1, b = -1;      // Mix: Fondo y Encima (índices en CompDrive::ops; -1 = nada)
+	int blend = 0;           // BlendMode
+	float opacity = 1.0f;
+};
 
-	bool isDriven(const std::string& key) const;
-	bool isDriven(uint32_t seed, const std::string& key) const;
-	bool isActive(uint32_t seed) const;
+// Un Fluido en un instante.
+struct FluidLive {
+	FluidParams params;               // con la animación y lo que mueven los nodos
+	std::vector<Emitter> emitters;    // los que sueltan líquido en él ahora (visibles, conectados, con Solo)
+	std::set<std::string> driven;     // parámetros que mueve un cable
+};
+
+// Resultado de evaluar una composición (animación + nodos) en un instante.
+struct CompDrive {
+	std::map<uint32_t, FluidLive> fluids;   // por id de Fluido
+	std::vector<Emitter> emitters;          // todos los emisores, como están ahora (para los gizmos)
+	std::map<uint32_t, std::set<std::string>> emitterDriven; // por semilla de emisor
+	std::map<uint32_t, std::vector<uint32_t>> emitterFluids; // a qué Fluidos va cada emisor (por semilla)
+	ofFloatColor background;
+	bool backgroundDriven = false;
+	std::vector<ImageOp> ops;
+	int root = -1;                          // lo que llega a la Salida (-1 = nada: se ve el fondo)
+
+	const FluidLive* fluid(uint32_t id) const;
+	bool fluidDriven(uint32_t fluid, const std::string& key) const;
+	bool emitterIsDriven(uint32_t seed, const std::string& key) const;
+	bool isActive(uint32_t seed) const;     // conectado a algún Fluido
 	// El emisor como está en este instante (posición, dirección... movidas por los nodos). nullptr si no existe.
 	const Emitter* emitter(uint32_t seed) const;
 };
 
-FluidDrive evaluateFluid(const NodeGraph& g, const NodeRegistry& reg, const FluidParams& base, const EvalContext& ctx);
+// c ya con la animación de ese instante puesta.
+CompDrive evaluateComp(const Composition& c, const NodeRegistry& reg, const EvalContext& ctx);
+// La composición en un fotograma (puede tener decimales: los subpasos de la simulación): animación + nodos.
+CompDrive compDriveAt(const Composition& c, const NodeRegistry& reg, double frame);
 
-// Mantiene los nodos al día con el proyecto: un Fluido, una Salida y un Emisor por emisor (los emisores nuevos
-// se conectan solos al Fluido). También construye los nodos de un proyecto antiguo. true si cambió algo.
-bool syncFluidGraph(NodeGraph& g, const FluidParams& f);
+// Mantiene los nodos al día con la composición: una Salida, un Fluido por Fluido y un Emisor por emisor (los
+// emisores nuevos se conectan solos al Fluido defaultFluid). También construye los nodos de un proyecto antiguo.
+// true si cambió algo.
+bool syncCompGraph(Composition& c, uint32_t defaultFluid);
+// Fluido nuevo (copia de «from» si no es nullptr) con su nodo en pos. Si ya llegaba algo a la Salida, se pone un
+// Mezclar imágenes entre eso y el Fluido nuevo, para que se vea enseguida. Devuelve el id del nodo.
+int addFluid(Composition& c, glm::vec2 pos, const FluidParams* from = nullptr);
+// Un emisor suelta líquido solo en este Fluido: quita sus cables a otros Fluidos y lo conecta a este.
+bool connectEmitterTo(Composition& c, uint32_t seed, uint32_t fluid);
+// Fluidos a los que está conectado un emisor (según los cables, aunque estén silenciados).
+std::vector<uint32_t> emitterTargets(const Composition& c, uint32_t seed);
 
-// Control del panel Propiedades para un parámetro del fluido: morado y bloqueado si lo mueve un nodo.
-bool fluidParamWidget(const char* key, FluidParams& f, const FluidDrive& d);
+// Controles del panel Propiedades: morados y bloqueados si los mueve un nodo, con su rombo de keyframe.
+bool fluidParamWidget(const char* key, FluidParams& f, const CompDrive& d);
+bool backgroundWidget(Composition& c, const CompDrive& d);
 
-// Animación (línea de tiempo). Cada parámetro animable tiene una ruta:
-//   "fluid.<clave>"            parámetros del fluido (los mismos que mueven los nodos)
+// Animación (línea de tiempo). Cada parámetro animable tiene una ruta, dentro de su composición:
+//   "fluid.<id>.<clave>"        parámetros de un Fluido
 //   "emitter.<semilla>.<clave>" parámetros de un emisor
-std::string fluidPath(const std::string& key);
+//   "output.background"         el Fondo (nodo Salida)
+std::string fluidPath(uint32_t fluid, const std::string& key);
 std::string emitterPath(uint32_t seed, const std::string& key);
+std::string outputPath(const std::string& key);
 // Semilla del emisor de una ruta "emitter.N...". false si no es de un emisor.
 bool emitterPathSeed(const std::string& path, uint32_t& seed);
 
-// Lee y escribe en el proyecto los parámetros animados, y les pone nombre para la línea de tiempo.
-class FluidAnimHost : public AnimHost {
+// Lee y escribe en la composición los parámetros animados, y les pone nombre para la línea de tiempo.
+class CompAnimHost : public AnimHost {
 public:
-	explicit FluidAnimHost(FluidParams& f) : f(f) {}
+	explicit CompAnimHost(Composition& c) : c(c) {}
 	bool read(const std::string& path, NodeValue& out) const override;
 	bool write(const std::string& path, const NodeValue& v) override;
 	std::string group(const std::string& path) const override;
@@ -85,14 +121,16 @@ public:
 
 private:
 	Emitter* emitter(const std::string& path, std::string& key) const;
-	FluidParams& f;
+	FluidParams* fluid(const std::string& path, std::string& key) const;
+	Composition& c;
 };
 
-// Une el editor de nodos con el proyecto: lee y escribe los valores de Fluido y Emisor, crea, duplica y borra
-// emisores desde los nodos.
-class FluidNodeHost : public NodeHost {
+// Une el editor de nodos con la composición: lee y escribe los valores de Fluido, Emisor y Salida; crea, duplica
+// y borra Fluidos y emisores desde los nodos. activeFluid: el Fluido que se edita en Propiedades (los emisores
+// nuevos van a él).
+class CompNodeHost : public NodeHost {
 public:
-	FluidNodeHost(FluidParams& f, EmitterEditor& editor, float aspect);
+	CompNodeHost(Composition& c, EmitterEditor& editor, float aspect, uint32_t& activeFluid);
 
 	bool getValue(const Node& n, const SocketDef& s, NodeValue& out) const override;
 	bool setValue(Node& n, const SocketDef& s, const NodeValue& v) override;
@@ -108,13 +146,17 @@ public:
 	void onSelect(const Node& n) override;
 	std::vector<AddEntry> addEntries() override;
 
+	std::string message; // para el panel Información
+
 private:
 	Emitter* emitterOf(const Node& n) const;
+	FluidParams* fluidOf(const Node& n) const;
 	int addEmitter(NodeGraph& g, glm::vec2 pos, int mode, int shape);
 
-	FluidParams& f;
+	Composition& c;
 	EmitterEditor& editor;
 	float aspect;
+	uint32_t& activeFluid;
 };
 
 }

@@ -6,12 +6,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace gv {
 
 namespace {
 
 const float kEmitterNodeStep = 150.0f; // separación vertical entre nodos Emisor nuevos
+const float kFluidNodeStep = 260.0f;   // y entre nodos Fluido
 
 float wrap360(float a) {
 	a = std::fmod(a, 360.0f);
@@ -48,6 +50,12 @@ SocketDef colorParam(const char* key, const char* label, const char* section, co
 	SocketDef s = colorSocket(key, label, NodeValue(1.0f), help);
 	s.section = section;
 	return s;
+}
+
+SocketDef backgroundSocket() {
+	return colorSocket("background", "Fondo", NodeValue(0.0f),
+		"Color del fondo de la composición, detrás de todos los Fluidos. "
+		"Cuando la composición es una capa de la composición general, el fondo no sale (como en After Effects).");
 }
 
 const FluidParamDef* findFluidParam(const std::string& key) {
@@ -95,10 +103,27 @@ void writeEmitter(Emitter& e, const EmitterParamDef& p, const NodeValue& v) {
 	}
 }
 
-bool emissiveStyle(const FluidParams& f) {
-	const auto& pals = fluidPalettes();
-	return pals[std::clamp(f.palette, 0, int(pals.size()) - 1)].emissive > 0.5f;
+// Número que sigue a "prefijo." en una ruta ("fluid.2.glow" -> 2 y "glow"). false si no encaja.
+bool pathId(const std::string& path, const std::string& prefix, uint32_t& id, std::string& key) {
+	if (path.compare(0, prefix.size(), prefix) != 0) return false;
+	const size_t dot = path.find('.', prefix.size());
+	if (dot == std::string::npos || dot == prefix.size()) return false;
+	try {
+		id = uint32_t(std::stoul(path.substr(prefix.size(), dot - prefix.size())));
+	} catch (...) {
+		return false;
+	}
+	key = path.substr(dot + 1);
+	return true;
 }
+
+std::vector<std::string> paletteNames() {
+	std::vector<std::string> names;
+	for (const auto& p : fluidPalettes()) names.push_back(p.name);
+	return names;
+}
+
+const char* const kQualities[] = { "Normal", "Alta", "Máxima", "Ultra" };
 
 }
 
@@ -112,16 +137,6 @@ const std::vector<FluidParamDef>& fluidParamDefs() {
 			p.number = ref;
 			d.push_back(p);
 		};
-		const auto col = [&](SocketDef s, ofFloatColor* (*ref)(FluidParams&)) {
-			FluidParamDef p;
-			p.socket = s;
-			p.color = ref;
-			d.push_back(p);
-		};
-		col(colorParam("mainColor", "Color principal", "Estilo", "Color del líquido en los estilos de un solo color (Oro líquido, Mercurio, Miel, Lava...)."),
-			[](FluidParams& p) { return &p.mainColor; });
-		col(colorParam("background", "Fondo", "Estilo", "Color del fondo, detrás del líquido."),
-			[](FluidParams& p) { return &p.background; });
 		num(angleParam("gravityAngle", "Ángulo", "Gravedad",
 				"Hacia dónde cae el líquido: 270° abajo, 90° arriba, 0° derecha, 180° izquierda. "
 				"El líquido desaparece por el borde hacia el que cae (salvo con paredes cerradas)."),
@@ -144,7 +159,7 @@ const std::vector<FluidParamDef>& fluidParamDefs() {
 			[](FluidParams& p) { return &p.edge; });
 		num(param("metal", "Metalizado", "Superficie", 0.0f, 1.0f, "%.2f", "0 = como plástico; 1 = metal que refleja."),
 			[](FluidParams& p) { return &p.metal; });
-		num(param("shadow", "Sombra", "Superficie", 0.0f, 0.8f, "%.2f", "Sombra del líquido sobre el fondo."),
+		num(param("shadow", "Sombra", "Superficie", 0.0f, 0.8f, "%.2f", "Sombra del líquido sobre lo que hay debajo."),
 			[](FluidParams& p) { return &p.shadow; });
 		num(param("inkGain", "Intensidad", "Superficie", 0.1f, 4.0f, "%.2f",
 				"Cuánto brilla la tinta. Donde se acumula mucha, el color se aclara hacia el blanco."),
@@ -213,7 +228,7 @@ const std::vector<EmitterParamDef>& emitterParamDefs() {
 			[](Emitter& e) { return &e.shotLength; });
 		num(param("streamLength", "Duración", "Tiempo", 0.0f, 120.0f, "%.1f s", "Cuánto tiempo sale el chorro. 0 = sin fin."),
 			[](Emitter& e) { return &e.streamLength; });
-		pc.socket = colorParam("color", "Color", "Color", "Color de las gotas (estilos que tiñen cada gota: Iridiscente, Perla, Tinta luminosa).");
+		pc.socket = colorParam("color", "Color", "Color", "Color del líquido que suelta este emisor (en todos los estilos).");
 		pc.color = [](Emitter& e) { return &e.color; };
 		d.push_back(pc);
 		num(param("hueStep", "Paso de color", "Color", 0.0f, 360.0f, "%.0f°", "Cuánto gira el tono en cada gota o disparo (modo de color Rueda)."),
@@ -258,16 +273,28 @@ std::vector<NodeType> fluidNodeTypes() {
 		t.key = "fluid";
 		t.label = "Fluido";
 		t.category = "Generador";
-		t.help = "La simulación de líquido. Conecta emisores a «Emisores» y su Imagen a la Salida.";
+		t.help = "Una simulación de líquido con su textura. Conecta emisores a «Emisores» y su Imagen a la Salida "
+			"(o a Mezclar imágenes, para juntarlo con otro Fluido).";
 		t.width = 205.0f;
-		t.unique = true;
-		t.addable = false;
+		t.addable = false; // se añade con la entrada «Fluido» del host (crea también sus ajustes)
+		OptionDef style;
+		style.key = "palette";
+		style.label = "Estilo";
+		style.items = paletteNames();
+		style.help = "La textura del líquido. El color lo pone cada emisor.";
+		t.options.push_back(style);
+		OptionDef quality;
+		quality.key = "quality";
+		quality.label = "Calidad";
+		quality.items = { kQualities[0], kQualities[1], kQualities[2], kQualities[3] };
+		quality.help = "Resolución de la simulación: remolinos más finos y más trabajo para la tarjeta gráfica.";
+		t.options.push_back(quality);
 		SocketDef emitters;
 		emitters.key = "emitters";
 		emitters.label = "Emisores";
 		emitters.kind = SocketKind::Emitter;
 		emitters.multi = true;
-		emitters.help = "Los emisores que sueltan líquido. Admite varios cables.";
+		emitters.help = "Los emisores que sueltan líquido en este Fluido. Admite varios cables.";
 		t.inputs.push_back(emitters);
 		for (const auto& p : fluidParamDefs()) t.inputs.push_back(p.socket);
 		t.outputs = { outputSocket("image", "Imagen", SocketKind::Image) };
@@ -278,10 +305,10 @@ std::vector<NodeType> fluidNodeTypes() {
 		t.key = "emitter";
 		t.label = "Emisor";
 		t.category = "Generador";
-		t.help = "Un emisor del visor. Conecta su salida a Fluido › Emisores para que suelte líquido.";
+		t.help = "Un emisor del visor. Conecta su salida a Fluido › Emisores para que suelte líquido en ese Fluido.";
 		t.width = 190.0f;
 		t.addable = false; // se añade con las entradas Gotas, Chorro continuo, Disparos y Disparo único
-		// Tipo: vive en el emisor (FluidNodeHost::getOption). Cambiarlo conserva todo lo demás.
+		// Tipo: vive en el emisor (CompNodeHost::getOption). Cambiarlo conserva todo lo demás.
 		OptionDef mode;
 		mode.key = "mode";
 		mode.label = "Tipo";
@@ -295,87 +322,207 @@ std::vector<NodeType> fluidNodeTypes() {
 	}
 	{
 		NodeType t;
+		t.key = "mixImage";
+		t.label = "Mezclar imágenes";
+		t.category = "Composición";
+		t.help = "Junta dos imágenes, como el nodo Mix de Blender o dos capas de After Effects: «Encima» se pone sobre "
+			"«Fondo» con su modo de fusión y su opacidad.";
+		t.width = 170.0f;
+		OptionDef blend;
+		blend.key = "blend";
+		blend.label = "Fusión";
+		blend.items = blendModeNames();
+		blend.help = blendModeHelp();
+		t.options.push_back(blend);
+		SocketDef a = outputSocket("a", "Fondo", SocketKind::Image);
+		a.help = "La imagen de abajo.";
+		SocketDef b = outputSocket("b", "Encima", SocketKind::Image);
+		b.help = "La imagen que se pone encima.";
+		t.inputs = { a, b, numberSocket("opacity", "Opacidad", 1.0f, 0.0f, 1.0f, "%.2f",
+			"Cuánto se ve la imagen de encima. 0 = nada; 1 = entera.") };
+		t.outputs = { outputSocket("image", "Imagen", SocketKind::Image) };
+		types.push_back(t);
+	}
+	{
+		NodeType t;
 		t.key = "output";
 		t.label = "Salida";
 		t.category = "Salida";
-		t.help = "Lo que se ve en el visor y lo que se exporta.";
-		t.width = 125.0f;
+		t.help = "Lo que se ve en el visor y lo que se exporta, sobre el Fondo de la composición.";
+		t.width = 150.0f;
 		t.unique = true;
 		t.addable = false;
 		SocketDef image = outputSocket("image", "Imagen", SocketKind::Image);
-		t.inputs = { image };
+		t.inputs = { image, backgroundSocket() };
 		types.push_back(t);
 	}
 	return types;
 }
 
 //--------------------------------------------------------------
-bool FluidDrive::isDriven(const std::string& key) const {
-	return driven.count(key) > 0;
+const FluidLive* CompDrive::fluid(uint32_t id) const {
+	const auto it = fluids.find(id);
+	return it == fluids.end() ? nullptr : &it->second;
 }
 
-bool FluidDrive::isDriven(uint32_t seed, const std::string& key) const {
+bool CompDrive::fluidDriven(uint32_t id, const std::string& key) const {
+	const FluidLive* f = fluid(id);
+	return f && f->driven.count(key) > 0;
+}
+
+bool CompDrive::emitterIsDriven(uint32_t seed, const std::string& key) const {
 	const auto it = emitterDriven.find(seed);
 	return it != emitterDriven.end() && it->second.count(key) > 0;
 }
 
-bool FluidDrive::isActive(uint32_t seed) const {
-	return active.count(seed) > 0;
+bool CompDrive::isActive(uint32_t seed) const {
+	const auto it = emitterFluids.find(seed);
+	return it != emitterFluids.end() && !it->second.empty();
 }
 
-const Emitter* FluidDrive::emitter(uint32_t seed) const {
-	for (const auto& e : live.emitters) {
+const Emitter* CompDrive::emitter(uint32_t seed) const {
+	for (const auto& e : emitters) {
 		if (e.seed == seed) return &e;
 	}
 	return nullptr;
 }
 
-FluidDrive evaluateFluid(const NodeGraph& g, const NodeRegistry& reg, const FluidParams& base, const EvalContext& ctx) {
-	FluidDrive d;
-	d.live = base;
+CompDrive evaluateComp(const Composition& c, const NodeRegistry& reg, const EvalContext& ctx) {
+	CompDrive d;
+	d.emitters = c.emitters;
+	d.background = c.background;
+	const NodeGraph& g = c.graph;
 	NodeEval ev(g, reg, ctx);
-	const Node* fluid = g.findType("fluid");
-	const Node* out = g.findType("output");
-	d.imageConnected = false;
-	if (fluid && out) {
-		const Link* l = ev.activeLink(*out, "image");
-		d.imageConnected = l && l->fromNode == fluid->id;
+
+	// Emisores: lo que mueven los cables.
+	for (auto& e : d.emitters) {
+		const Node* en = g.findBound("emitter", e.seed);
+		if (!en) continue;
+		for (const auto& p : emitterParamDefs()) {
+			if (!ev.activeLink(*en, p.socket.key)) continue;
+			writeEmitter(e, p, ev.input(*en, p.socket));
+			d.emitterDriven[e.seed].insert(p.socket.key);
+		}
 	}
-	if (fluid && !fluid->muted) {
+
+	// Fluidos: sus parámetros con cable y los emisores que tienen conectados.
+	for (const auto& f : c.fluids) {
+		FluidLive& live = d.fluids[f.id];
+		live.params = f;
+		const Node* fn = g.findBound("fluid", f.id);
+		if (!fn || fn->muted) continue; // silenciado: no recibe líquido ni se ve
 		for (const auto& p : fluidParamDefs()) {
-			if (!ev.activeLink(*fluid, p.socket.key)) continue;
-			const NodeValue v = ev.input(*fluid, p.socket);
-			if (p.number) *p.number(d.live) = limit(p.socket, v.x);
-			else if (p.color) *p.color(d.live) = toColor(v);
-			d.driven.insert(p.socket.key);
+			if (!ev.activeLink(*fn, p.socket.key)) continue;
+			*p.number(live.params) = limit(p.socket, ev.input(*fn, p.socket).x);
+			live.driven.insert(p.socket.key);
 		}
-		for (const Link* l : g.linksInto(fluid->id, "emitters")) {
+		for (const Link* l : g.linksInto(fn->id, "emitters")) {
 			const Node* en = g.find(l->fromNode);
-			if (en && en->type == "emitter" && !en->muted) d.active.insert(en->bound);
+			if (!en || en->type != "emitter" || en->muted) continue;
+			auto& list = d.emitterFluids[en->bound];
+			if (std::find(list.begin(), list.end(), f.id) == list.end()) list.push_back(f.id);
 		}
 	}
-	for (auto& e : d.live.emitters) {
-		if (const Node* en = g.findBound("emitter", e.seed)) {
-			for (const auto& p : emitterParamDefs()) {
-				if (!ev.activeLink(*en, p.socket.key)) continue;
-				writeEmitter(e, p, ev.input(*en, p.socket));
-				d.emitterDriven[e.seed].insert(p.socket.key);
+	// Cada Fluido recibe una copia de sus emisores (visibles; si alguno está en «Solo», solo esos).
+	bool anySolo = false;
+	for (const auto& e : d.emitters) anySolo |= e.enabled && e.solo && d.isActive(e.seed);
+	for (const auto& e : d.emitters) {
+		if (!e.enabled || (anySolo && !e.solo)) continue;
+		const auto it = d.emitterFluids.find(e.seed);
+		if (it == d.emitterFluids.end()) continue;
+		for (uint32_t id : it->second) d.fluids[id].emitters.push_back(e);
+	}
+
+	// Salida: el Fondo y el árbol de imágenes.
+	const Node* out = g.findType("output");
+	if (!out) return d;
+	const NodeType* outType = reg.find("output");
+	if (outType && ev.activeLink(*out, "background")) {
+		const int i = outType->inputIndex("background");
+		if (i >= 0) {
+			d.background = toColor(ev.input(*out, outType->inputs[i]));
+			d.backgroundDriven = true;
+		}
+	}
+	const NodeType* mixType = reg.find("mixImage");
+	std::set<int> visiting;
+	// Lo que sale por un conector de imagen. Un nodo silenciado: Fluido no da nada; Mezclar deja pasar su Fondo.
+	std::function<int(int)> build = [&](int nodeId) -> int {
+		const Node* n = g.find(nodeId);
+		if (!n || !visiting.insert(nodeId).second) return -1;
+		int result = -1;
+		if (n->type == "fluid" && !n->muted && c.fluid(n->bound)) {
+			ImageOp op;
+			op.kind = ImageOp::Fluid;
+			op.fluid = n->bound;
+			d.ops.push_back(op);
+			result = int(d.ops.size()) - 1;
+		} else if (n->type == "mixImage") {
+			const auto inA = g.linksInto(n->id, "a"), inB = g.linksInto(n->id, "b");
+			const int a = inA.empty() ? -1 : build(inA.back()->fromNode);
+			const int b = inB.empty() ? -1 : build(inB.back()->fromNode);
+			if (n->muted) {
+				result = a;
+			} else {
+				ImageOp op;
+				op.kind = ImageOp::Mix;
+				op.a = a;
+				op.b = b;
+				op.blend = std::clamp(n->option("blend", 0), 0, int(blendModeNames().size()) - 1);
+				op.opacity = 1.0f;
+				if (mixType) {
+					const int i = mixType->inputIndex("opacity");
+					if (i >= 0) op.opacity = std::clamp(ev.input(*n, mixType->inputs[i]).x, 0.0f, 1.0f);
+				}
+				d.ops.push_back(op);
+				result = int(d.ops.size()) - 1;
 			}
 		}
-		// Un emisor sin conectar al Fluido no suelta líquido.
-		if (!d.active.count(e.seed)) e.enabled = false;
-	}
+		visiting.erase(nodeId);
+		return result;
+	};
+	const auto in = g.linksInto(out->id, "image");
+	d.root = in.empty() ? -1 : build(in.back()->fromNode);
 	return d;
 }
 
-bool syncFluidGraph(NodeGraph& g, const FluidParams& f) {
+CompDrive compDriveAt(const Composition& comp, const NodeRegistry& reg, double frame) {
+	Composition c = comp;
+	CompAnimHost host(c);
+	applyAnimation(c.animation, host, frame);
+	EvalContext ctx;
+	ctx.time = float(frame / std::max(c.timeline.fps, 1));
+	ctx.seed = c.seed;
+	return evaluateComp(c, reg, ctx);
+}
+
+//--------------------------------------------------------------
+bool syncCompGraph(Composition& c, uint32_t defaultFluid) {
+	NodeGraph& g = c.graph;
 	bool changed = false;
-	// Solo un Fluido y una Salida.
-	for (const char* type : { "fluid", "output" }) {
+	// Al menos un Fluido, cada uno con un número distinto.
+	if (c.fluids.empty()) {
+		c.fluids.push_back(FluidParams());
+		changed = true;
+	}
+	{
+		std::set<uint32_t> used;
+		for (auto& f : c.fluids) {
+			if (f.id == 0 || !used.insert(f.id).second) {
+				f.id = c.nextFluidId();
+				used.insert(f.id);
+				changed = true;
+			}
+		}
+	}
+	if (!c.fluid(defaultFluid)) defaultFluid = c.fluids.front().id;
+
+	// Solo una Salida.
+	{
 		std::vector<int> extra;
 		bool first = true;
 		for (const auto& n : g.nodes) {
-			if (n.type != type) continue;
+			if (n.type != "output") continue;
 			if (first) first = false;
 			else extra.push_back(n.id);
 		}
@@ -384,22 +531,50 @@ bool syncFluidGraph(NodeGraph& g, const FluidParams& f) {
 			changed = true;
 		}
 	}
-	if (!g.findType("fluid")) {
+	// Un nodo Fluido por Fluido (y ninguno de Fluidos que ya no existen).
+	{
+		std::set<uint32_t> seen;
+		std::vector<int> stale;
+		for (const auto& n : g.nodes) {
+			if (n.type == "fluid" && (!c.fluid(n.bound) || !seen.insert(n.bound).second)) stale.push_back(n.id);
+		}
+		for (int id : stale) {
+			g.remove(id);
+			changed = true;
+		}
+	}
+	for (const auto& f : c.fluids) {
+		if (g.findBound("fluid", f.id)) continue;
+		// Debajo del último Fluido, o a la izquierda de la Salida.
+		glm::vec2 pos(0.0f);
+		bool any = false;
+		for (const auto& n : g.nodes) {
+			if (n.type != "fluid") continue;
+			pos = any ? glm::vec2(pos.x, std::max(pos.y, n.pos.y + kFluidNodeStep)) : n.pos + glm::vec2(0.0f, kFluidNodeStep);
+			any = true;
+		}
+		if (!any) {
+			if (const Node* out = g.findType("output")) pos = out->pos - glm::vec2(280.0f, 0.0f);
+		}
+		Node& n = g.add("fluid", pos);
+		n.bound = f.id;
+		const int id = n.id;
 		const Node* out = g.findType("output");
-		g.add("fluid", out ? out->pos - glm::vec2(280.0f, 0.0f) : glm::vec2(0.0f));
+		if (out && !g.hasLinkInto(out->id, "image")) g.links.push_back({ id, "image", out->id, "image" });
 		changed = true;
 	}
-	const int fluidId = g.findType("fluid")->id;
-	const glm::vec2 fluidPos = g.findType("fluid")->pos;
 	if (!g.findType("output")) {
-		const int outId = g.add("output", fluidPos + glm::vec2(280.0f, 0.0f)).id;
-		g.links.push_back({ fluidId, "image", outId, "image" });
+		const Node* first = g.findBound("fluid", c.fluids.front().id);
+		const glm::vec2 pos = first ? first->pos + glm::vec2(280.0f, 0.0f) : glm::vec2(280.0f, 0.0f);
+		const int fluidId = first ? first->id : 0;
+		const int outId = g.add("output", pos).id;
+		if (fluidId) g.links.push_back({ fluidId, "image", outId, "image" });
 		changed = true;
 	}
 
 	// Un nodo Emisor por emisor, y ninguno de emisores que ya no existen.
 	std::set<uint32_t> seeds;
-	for (const auto& e : f.emitters) seeds.insert(e.seed);
+	for (const auto& e : c.emitters) seeds.insert(e.seed);
 	std::set<uint32_t> seen;
 	std::vector<int> stale;
 	for (const auto& n : g.nodes) {
@@ -409,18 +584,21 @@ bool syncFluidGraph(NodeGraph& g, const FluidParams& f) {
 		g.remove(id);
 		changed = true;
 	}
+	const Node* target = g.findBound("fluid", defaultFluid);
+	const int targetId = target ? target->id : 0;
+	const glm::vec2 targetPos = target ? target->pos : glm::vec2(0.0f);
 	bool any = false;
-	float y = fluidPos.y;
+	float y = targetPos.y;
 	for (const auto& n : g.nodes) {
 		if (n.type != "emitter") continue;
 		y = any ? std::max(y, n.pos.y + kEmitterNodeStep) : n.pos.y + kEmitterNodeStep;
 		any = true;
 	}
-	for (const auto& e : f.emitters) {
+	for (const auto& e : c.emitters) {
 		if (g.findBound("emitter", e.seed)) continue;
-		Node& n = g.add("emitter", { fluidPos.x - 250.0f, y });
+		Node& n = g.add("emitter", { targetPos.x - 250.0f, y });
 		n.bound = e.seed;
-		g.links.push_back({ n.id, "emitter", fluidId, "emitters" });
+		if (targetId) g.links.push_back({ n.id, "emitter", targetId, "emitters" });
 		y += kEmitterNodeStep;
 		changed = true;
 	}
@@ -428,104 +606,163 @@ bool syncFluidGraph(NodeGraph& g, const FluidParams& f) {
 	return changed;
 }
 
+// La Imagen de un nodo llega a la Salida: directamente si no le llegaba nada; si no, con un Mezclar imágenes
+// (lo de antes de Fondo y este nodo Encima).
+static void attachImage(NodeGraph& g, int nodeId) {
+	const Node* out = g.findType("output");
+	if (!out) return;
+	const int outId = out->id;
+	const auto in = g.linksInto(outId, "image");
+	if (in.empty()) {
+		g.links.push_back({ nodeId, "image", outId, "image" });
+		return;
+	}
+	const Link prev = *in.back();
+	g.links.erase(std::remove_if(g.links.begin(), g.links.end(),
+		[&](const Link& l) { return l.toNode == outId && l.toSocket == "image"; }), g.links.end());
+	const glm::vec2 outPos = out->pos;
+	const int mixId = g.add("mixImage", outPos).id; // ojo: añadir nodos mueve los demás en memoria
+	if (Node* o = g.find(outId)) o->pos = outPos + glm::vec2(230.0f, 0.0f);
+	g.links.push_back({ prev.fromNode, prev.fromSocket, mixId, "a" });
+	g.links.push_back({ nodeId, "image", mixId, "b" });
+	g.links.push_back({ mixId, "image", outId, "image" });
+}
+
+int addFluid(Composition& c, glm::vec2 pos, const FluidParams* from) {
+	FluidParams f = from ? *from : FluidParams();
+	f.id = c.nextFluidId();
+	f.name = c.nextFluidName();
+	c.fluids.push_back(f);
+	Node& n = c.graph.add("fluid", pos);
+	n.bound = f.id;
+	const int fluidNode = n.id;
+	attachImage(c.graph, fluidNode);
+	return fluidNode;
+}
+
+std::vector<uint32_t> emitterTargets(const Composition& c, uint32_t seed) {
+	std::vector<uint32_t> out;
+	const Node* en = c.graph.findBound("emitter", seed);
+	if (!en) return out;
+	for (const auto& l : c.graph.links) {
+		if (l.fromNode != en->id || l.toSocket != "emitters") continue;
+		const Node* fn = c.graph.find(l.toNode);
+		if (fn && fn->type == "fluid" && std::find(out.begin(), out.end(), fn->bound) == out.end()) out.push_back(fn->bound);
+	}
+	return out;
+}
+
+bool connectEmitterTo(Composition& c, uint32_t seed, uint32_t fluid) {
+	NodeGraph& g = c.graph;
+	const Node* en = g.findBound("emitter", seed);
+	const Node* fn = g.findBound("fluid", fluid);
+	if (!en || !fn) return false;
+	const int from = en->id, to = fn->id;
+	g.links.erase(std::remove_if(g.links.begin(), g.links.end(), [&](const Link& l) {
+		if (l.fromNode != from || l.toSocket != "emitters") return false;
+		const Node* n = g.find(l.toNode);
+		return n && n->type == "fluid";
+	}), g.links.end());
+	g.links.push_back({ from, "emitter", to, "emitters" });
+	return true;
+}
+
 //--------------------------------------------------------------
-bool fluidParamWidget(const char* key, FluidParams& f, const FluidDrive& d) {
+bool fluidParamWidget(const char* key, FluidParams& f, const CompDrive& d) {
 	const FluidParamDef* p = findFluidParam(key);
 	if (!p) return false;
 	const SocketDef& s = p->socket;
 	const std::string label = s.label + "##" + s.key;
-	const bool driven = d.isDriven(s.key);
-	FluidParams& live = const_cast<FluidParams&>(d.live); // solo lectura
+	const bool driven = d.fluidDriven(f.id, s.key);
+	const FluidLive* live = d.fluid(f.id);
+	float liveValue = live ? *p->number(const_cast<FluidParams&>(live->params)) : *p->number(f); // solo lectura
 	bool changed = false;
 	// Rombo de keyframe a la izquierda (el dial de los ángulos ocupa casi dos filas).
-	animBegin(fluidPath(s.key), s.angle ? ImGui::GetFrameHeight() * 1.9f : 0.0f);
-	if (p->color) {
-		if (driven) {
-			ofFloatColor c = *p->color(live);
-			beginDriven();
-			colorEdit(label.c_str(), c);
-			endDriven();
-		} else {
-			changed = colorEdit(label.c_str(), *p->color(f));
-		}
-	} else if (s.angle) {
+	animBegin(fluidPath(f.id, s.key), s.angle ? ImGui::GetFrameHeight() * 1.9f : 0.0f);
+	if (s.angle) {
 		// El (?) lo dibuja el dial, a la altura de su casilla.
 		if (driven) {
-			float v = *p->number(live);
 			beginDriven();
-			angleDial(label.c_str(), v, s.help.empty() ? nullptr : s.help.c_str());
+			angleDial(label.c_str(), liveValue, s.help.empty() ? nullptr : s.help.c_str());
 			endDriven();
 		} else {
 			changed = angleDial(label.c_str(), *p->number(f), s.help.c_str());
 		}
 		animEnd();
 		return changed;
+	}
+	const ImGuiSliderFlags flags = s.log ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None;
+	if (driven) {
+		beginDriven();
+		ImGui::SliderFloat(label.c_str(), &liveValue, s.min, s.max, s.format.c_str(), flags);
+		endDriven();
 	} else {
-		const ImGuiSliderFlags flags = s.log ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None;
-		if (driven) {
-			float v = *p->number(live);
-			beginDriven();
-			ImGui::SliderFloat(label.c_str(), &v, s.min, s.max, s.format.c_str(), flags);
-			endDriven();
-		} else {
-			changed = ImGui::SliderFloat(label.c_str(), p->number(f), s.min, s.max, s.format.c_str(), flags);
-		}
+		changed = ImGui::SliderFloat(label.c_str(), p->number(f), s.min, s.max, s.format.c_str(), flags);
 	}
 	animEnd();
 	if (!s.help.empty()) help(s.help.c_str());
 	return changed;
 }
 
+bool backgroundWidget(Composition& c, const CompDrive& d) {
+	bool changed = false;
+	animBegin(outputPath("background"));
+	if (d.backgroundDriven) {
+		ofFloatColor col = d.background;
+		beginDriven();
+		colorEdit("Fondo", col);
+		endDriven();
+	} else {
+		changed = colorEdit("Fondo", c.background);
+	}
+	animEnd();
+	help(backgroundSocket().help.c_str());
+	return changed;
+}
+
 //--------------------------------------------------------------
-std::string fluidPath(const std::string& key) {
-	return "fluid." + key;
+std::string fluidPath(uint32_t fluid, const std::string& key) {
+	return "fluid." + std::to_string(fluid) + "." + key;
 }
 
 std::string emitterPath(uint32_t seed, const std::string& key) {
 	return "emitter." + std::to_string(seed) + "." + key;
 }
 
+std::string outputPath(const std::string& key) {
+	return "output." + key;
+}
+
 bool emitterPathSeed(const std::string& path, uint32_t& seed) {
-	const std::string prefix = "emitter.";
-	if (path.compare(0, prefix.size(), prefix) != 0) return false;
-	const size_t dot = path.find('.', prefix.size());
-	if (dot == std::string::npos || dot == prefix.size()) return false;
-	try {
-		seed = uint32_t(std::stoul(path.substr(prefix.size(), dot - prefix.size())));
-	} catch (...) {
-		return false;
-	}
-	return true;
+	std::string key;
+	return pathId(path, "emitter.", seed, key);
 }
 
-namespace {
-
-// "fluid.glow" -> definición del parámetro del fluido.
-const FluidParamDef* fluidDefOf(const std::string& path) {
-	const std::string prefix = "fluid.";
-	if (path.compare(0, prefix.size(), prefix) != 0) return nullptr;
-	return findFluidParam(path.substr(prefix.size()));
-}
-
-}
-
-Emitter* FluidAnimHost::emitter(const std::string& path, std::string& key) const {
+Emitter* CompAnimHost::emitter(const std::string& path, std::string& key) const {
 	uint32_t seed = 0;
-	if (!emitterPathSeed(path, seed)) return nullptr;
-	key = path.substr(path.find('.', 8) + 1);
-	for (auto& e : f.emitters) {
+	if (!pathId(path, "emitter.", seed, key)) return nullptr;
+	for (auto& e : c.emitters) {
 		if (e.seed == seed) return &e;
 	}
 	return nullptr;
 }
 
-bool FluidAnimHost::read(const std::string& path, NodeValue& out) const {
-	if (const FluidParamDef* p = fluidDefOf(path)) {
-		if (p->number) out = NodeValue(*p->number(f));
-		else out = fromColor(*p->color(f));
+FluidParams* CompAnimHost::fluid(const std::string& path, std::string& key) const {
+	uint32_t id = 0;
+	if (!pathId(path, "fluid.", id, key)) return nullptr;
+	return findFluidParam(key) ? c.fluid(id) : nullptr;
+}
+
+bool CompAnimHost::read(const std::string& path, NodeValue& out) const {
+	std::string key;
+	if (FluidParams* f = fluid(path, key)) {
+		out = NodeValue(*findFluidParam(key)->number(*f));
 		return true;
 	}
-	std::string key;
+	if (path == outputPath("background")) {
+		out = fromColor(c.background);
+		return true;
+	}
 	Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	if (!p) return false;
@@ -533,13 +770,17 @@ bool FluidAnimHost::read(const std::string& path, NodeValue& out) const {
 	return true;
 }
 
-bool FluidAnimHost::write(const std::string& path, const NodeValue& v) {
-	if (const FluidParamDef* p = fluidDefOf(path)) {
-		if (p->number) *p->number(f) = limit(p->socket, v.x);
-		else *p->color(f) = toColor(v);
+bool CompAnimHost::write(const std::string& path, const NodeValue& v) {
+	std::string key;
+	if (FluidParams* f = fluid(path, key)) {
+		const FluidParamDef* p = findFluidParam(key);
+		*p->number(*f) = limit(p->socket, v.x);
 		return true;
 	}
-	std::string key;
+	if (path == outputPath("background")) {
+		c.background = toColor(v);
+		return true;
+	}
 	Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	if (!p) return false;
@@ -547,16 +788,21 @@ bool FluidAnimHost::write(const std::string& path, const NodeValue& v) {
 	return true;
 }
 
-std::string FluidAnimHost::group(const std::string& path) const {
-	if (fluidDefOf(path)) return "Fluido";
+std::string CompAnimHost::group(const std::string& path) const {
 	std::string key;
+	if (const FluidParams* f = fluid(path, key)) return f->name;
+	if (path == outputPath("background")) return "Salida";
 	const Emitter* e = emitter(path, key);
 	return e ? e->name : "?";
 }
 
-std::string FluidAnimHost::label(const std::string& path) const {
-	if (const FluidParamDef* p = fluidDefOf(path)) return p->socket.section + " / " + p->socket.label;
+std::string CompAnimHost::label(const std::string& path) const {
 	std::string key;
+	if (fluid(path, key)) {
+		const FluidParamDef* p = findFluidParam(key);
+		return p->socket.section + " / " + p->socket.label;
+	}
+	if (path == outputPath("background")) return "Fondo";
 	const Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	if (!p) return path;
@@ -564,50 +810,57 @@ std::string FluidAnimHost::label(const std::string& path) const {
 	return own.empty() ? p->socket.label : own;
 }
 
-int FluidAnimHost::order(const std::string& path) const {
-	if (const FluidParamDef* p = fluidDefOf(path)) return int(p - fluidParamDefs().data());
+int CompAnimHost::order(const std::string& path) const {
 	std::string key;
+	if (const FluidParams* f = fluid(path, key)) {
+		return 100 * int(f - c.fluids.data()) + int(findFluidParam(key) - fluidParamDefs().data());
+	}
+	if (path == outputPath("background")) return 900;
 	const Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	if (!p) return 1 << 30;
-	return 1000 * (int(e - f.emitters.data()) + 1) + int(p - emitterParamDefs().data());
+	return 1000 * (int(e - c.emitters.data()) + 1) + int(p - emitterParamDefs().data());
 }
 
-bool FluidAnimHost::isColor(const std::string& path) const {
-	if (const FluidParamDef* p = fluidDefOf(path)) return p->color != nullptr;
+bool CompAnimHost::isColor(const std::string& path) const {
 	std::string key;
+	if (fluid(path, key)) return false;
+	if (path == outputPath("background")) return true;
 	const Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	return p && p->color != nullptr;
 }
 
-std::string FluidAnimHost::format(const std::string& path) const {
-	if (const FluidParamDef* p = fluidDefOf(path)) return p->socket.format;
+std::string CompAnimHost::format(const std::string& path) const {
 	std::string key;
+	if (fluid(path, key)) return findFluidParam(key)->socket.format;
 	const Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	return p ? p->socket.format : "%.2f";
 }
 
 //--------------------------------------------------------------
-FluidNodeHost::FluidNodeHost(FluidParams& fp, EmitterEditor& ed, float asp)
-	: f(fp), editor(ed), aspect(asp) {
+CompNodeHost::CompNodeHost(Composition& comp, EmitterEditor& ed, float asp, uint32_t& active)
+	: c(comp), editor(ed), aspect(asp), activeFluid(active) {
 }
 
-Emitter* FluidNodeHost::emitterOf(const Node& n) const {
+Emitter* CompNodeHost::emitterOf(const Node& n) const {
 	if (n.type != "emitter") return nullptr;
-	for (auto& e : f.emitters) {
+	for (auto& e : c.emitters) {
 		if (e.seed == n.bound) return &e;
 	}
 	return nullptr;
 }
 
-bool FluidNodeHost::getValue(const Node& n, const SocketDef& s, NodeValue& out) const {
-	if (n.type == "fluid") {
+FluidParams* CompNodeHost::fluidOf(const Node& n) const {
+	return n.type == "fluid" ? c.fluid(n.bound) : nullptr;
+}
+
+bool CompNodeHost::getValue(const Node& n, const SocketDef& s, NodeValue& out) const {
+	if (const FluidParams* f = fluidOf(n)) {
 		const FluidParamDef* p = findFluidParam(s.key);
 		if (!p) return false;
-		if (p->number) out = NodeValue(*p->number(f));
-		else if (p->color) out = fromColor(*p->color(f));
+		out = NodeValue(*p->number(const_cast<FluidParams&>(*f)));
 		return true;
 	}
 	if (n.type == "emitter") {
@@ -617,15 +870,18 @@ bool FluidNodeHost::getValue(const Node& n, const SocketDef& s, NodeValue& out) 
 		out = readEmitter(*e, *p);
 		return true;
 	}
+	if (n.type == "output" && s.key == "background") {
+		out = fromColor(c.background);
+		return true;
+	}
 	return false;
 }
 
-bool FluidNodeHost::setValue(Node& n, const SocketDef& s, const NodeValue& v) {
-	if (n.type == "fluid") {
+bool CompNodeHost::setValue(Node& n, const SocketDef& s, const NodeValue& v) {
+	if (FluidParams* f = fluidOf(n)) {
 		const FluidParamDef* p = findFluidParam(s.key);
 		if (!p) return false;
-		if (p->number) *p->number(f) = limit(s, v.x);
-		else if (p->color) *p->color(f) = toColor(v);
+		*p->number(*f) = limit(s, v.x);
 		return true;
 	}
 	if (n.type == "emitter") {
@@ -635,15 +891,20 @@ bool FluidNodeHost::setValue(Node& n, const SocketDef& s, const NodeValue& v) {
 		writeEmitter(*e, *p, v);
 		return true;
 	}
+	if (n.type == "output" && s.key == "background") {
+		c.background = toColor(v);
+		return true;
+	}
 	return false;
 }
 
-std::string FluidNodeHost::title(const Node& n, const NodeType& t) const {
+std::string CompNodeHost::title(const Node& n, const NodeType& t) const {
 	if (const Emitter* e = emitterOf(n)) return e->enabled ? e->name : e->name + "  (oculto)";
+	if (const FluidParams* f = fluidOf(n)) return f->name;
 	return t.label;
 }
 
-std::string FluidNodeHost::label(const Node& n, const SocketDef& s) const {
+std::string CompNodeHost::label(const Node& n, const SocketDef& s) const {
 	if (const Emitter* e = emitterOf(n)) {
 		const std::string own = emitterParamLabel(*e, s.key, true);
 		if (!own.empty()) return own;
@@ -651,18 +912,24 @@ std::string FluidNodeHost::label(const Node& n, const SocketDef& s) const {
 	return s.label;
 }
 
-bool FluidNodeHost::inputVisible(const Node& n, const SocketDef& s) const {
+bool CompNodeHost::inputVisible(const Node& n, const SocketDef& s) const {
 	if (const Emitter* e = emitterOf(n)) return emitterParamUsed(*e, s.key);
-	if (n.type == "fluid") {
+	if (const FluidParams* f = fluidOf(n)) {
 		// La superficie depende del estilo: Tinta luminosa tiene Intensidad y Relieve; los demás, el material.
-		const bool ink = emissiveStyle(f);
+		const bool ink = emissiveStyle(*f);
 		if (s.key == "inkGain" || s.key == "inkRelief") return ink;
 		if (s.key == "shine" || s.key == "relief" || s.key == "edge" || s.key == "metal" || s.key == "shadow") return !ink;
 	}
 	return true;
 }
 
-bool FluidNodeHost::getOption(const Node& n, const OptionDef& o, int& out) const {
+bool CompNodeHost::getOption(const Node& n, const OptionDef& o, int& out) const {
+	if (const FluidParams* f = fluidOf(n)) {
+		if (o.key == "palette") out = f->palette;
+		else if (o.key == "quality") out = f->quality;
+		else return false;
+		return true;
+	}
 	const Emitter* e = emitterOf(n);
 	if (!e || o.key != "mode") return false;
 	const auto& order = emitterModeOrder();
@@ -670,7 +937,13 @@ bool FluidNodeHost::getOption(const Node& n, const OptionDef& o, int& out) const
 	return true;
 }
 
-bool FluidNodeHost::setOption(Node& n, const OptionDef& o, int v) {
+bool CompNodeHost::setOption(Node& n, const OptionDef& o, int v) {
+	if (FluidParams* f = fluidOf(n)) {
+		if (o.key == "palette") applyStyle(*f, v);
+		else if (o.key == "quality") f->quality = std::clamp(v, 0, 3);
+		else return false;
+		return true;
+	}
 	Emitter* e = emitterOf(n);
 	if (!e || o.key != "mode") return false;
 	const auto& order = emitterModeOrder();
@@ -678,46 +951,86 @@ bool FluidNodeHost::setOption(Node& n, const OptionDef& o, int v) {
 	return true;
 }
 
-bool FluidNodeHost::canDelete(const Node& n) const {
-	return n.type != "fluid" && n.type != "output";
+bool CompNodeHost::canDelete(const Node& n) const {
+	if (n.type == "output") return false;
+	if (n.type == "fluid") return c.fluids.size() > 1;
+	return true;
 }
 
-void FluidNodeHost::onDelete(const Node& n) {
-	if (n.type == "emitter") editor.remove(f, n.bound); // borrar el nodo Emisor borra el emisor
+void CompNodeHost::onDelete(const Node& n) {
+	if (n.type == "emitter") editor.remove(c.emitters, n.bound); // borrar el nodo Emisor borra el emisor
+	if (n.type == "fluid") {
+		c.fluids.erase(std::remove_if(c.fluids.begin(), c.fluids.end(), [&](const FluidParams& f) { return f.id == n.bound; }),
+			c.fluids.end());
+		if (!c.fluid(activeFluid) && !c.fluids.empty()) activeFluid = c.fluids.front().id;
+	}
 }
 
-bool FluidNodeHost::canDuplicate(const Node& n) const {
-	return n.type != "fluid" && n.type != "output";
+bool CompNodeHost::canDuplicate(const Node& n) const {
+	return n.type != "output";
 }
 
-void FluidNodeHost::onDuplicated(NodeGraph& g, int sourceId, int copyId) {
+void CompNodeHost::onDuplicated(NodeGraph& g, int sourceId, int copyId) {
 	Node* copy = g.find(copyId);
-	if (!copy || copy->type != "emitter") return;
-	// Duplicar un nodo Emisor duplica el emisor (como Mayús+D en el visor) y lo conecta al Fluido.
-	copy->bound = editor.duplicate(f, copy->bound);
-	const Node* fluid = g.findType("fluid");
-	if (copy->bound && fluid) g.links.push_back({ copyId, "emitter", fluid->id, "emitters" });
+	if (!copy) return;
+	if (copy->type == "emitter") {
+		// Duplicar un nodo Emisor duplica el emisor (como Mayús+D en el visor), conectado a los mismos Fluidos.
+		const uint32_t source = copy->bound;
+		const std::vector<uint32_t> targets = emitterTargets(c, source);
+		copy->bound = editor.duplicate(c.emitters, source);
+		if (!copy->bound) return;
+		for (uint32_t id : targets) {
+			if (const Node* fn = g.findBound("fluid", id)) g.links.push_back({ copyId, "emitter", fn->id, "emitters" });
+		}
+	} else if (copy->type == "fluid") {
+		// Duplicar un Fluido: otro con los mismos ajustes (sin emisores), encima de lo que llega a la Salida.
+		const FluidParams* src = c.fluid(copy->bound);
+		if (!src) return;
+		FluidParams f = *src;
+		f.id = c.nextFluidId();
+		f.name = c.nextFluidName();
+		const std::string srcName = src->name;
+		c.fluids.push_back(f); // src deja de valer
+		copy->bound = f.id;
+		activeFluid = f.id;
+		attachImage(g, copyId);
+		message = f.name + ": una copia de " + srcName + ", encima de lo que ya se veía. Conecta emisores a su entrada «Emisores».";
+	}
+	(void)sourceId;
 }
 
-void FluidNodeHost::onSelect(const Node& n) {
-	if (n.type == "emitter") editor.select(f, n.bound); // también se selecciona en el visor y en Propiedades
+void CompNodeHost::onSelect(const Node& n) {
+	if (n.type == "emitter") editor.select(c.emitters, n.bound); // también se selecciona en el visor y en Propiedades
+	if (n.type == "fluid" && c.fluid(n.bound)) activeFluid = n.bound; // Propiedades enseña ese Fluido
 }
 
-int FluidNodeHost::addEmitter(NodeGraph& g, glm::vec2 pos, int mode, int shape) {
-	editor.add(f, mode, shape, { 0.5f, 0.5f }, aspect);
-	const uint32_t seed = f.emitters.back().seed;
+int CompNodeHost::addEmitter(NodeGraph& g, glm::vec2 pos, int mode, int shape) {
+	const FluidParams* f = c.fluid(activeFluid);
+	if (!f) f = &c.fluids.front();
+	editor.add(c.emitters, mode, shape, { 0.5f, 0.5f }, aspect, f->gravityAngle);
+	const uint32_t seed = c.emitters.back().seed;
 	Node& n = g.add("emitter", pos);
 	n.bound = seed;
 	const int id = n.id;
-	if (const Node* fluid = g.findType("fluid")) g.links.push_back({ id, "emitter", fluid->id, "emitters" });
+	if (const Node* fn = g.findBound("fluid", f->id)) g.links.push_back({ id, "emitter", fn->id, "emitters" });
 	return id;
 }
 
-std::vector<NodeHost::AddEntry> FluidNodeHost::addEntries() {
+std::vector<NodeHost::AddEntry> CompNodeHost::addEntries() {
 	std::vector<AddEntry> entries;
+	entries.push_back({ "Generador", "Fluido",
+		"Otra simulación de líquido, con su estilo, su viscosidad y su gravedad. Se junta con lo que ya llegaba a la Salida "
+		"con un Mezclar imágenes. Conecta emisores a su entrada «Emisores».",
+		[this](NodeGraph&, glm::vec2 p) {
+			const int id = addFluid(c, p);
+			activeFluid = c.fluids.back().id;
+			message = c.fluids.back().name + " añadido. Conecta emisores a su entrada «Emisores» (o elige el Fluido de cada "
+				"emisor en Propiedades).";
+			return id;
+		} });
 	for (const auto& k : emitterAddKinds()) {
 		const int mode = k.mode, shape = k.shape;
-		entries.push_back({ "Generador", k.label, std::string(k.help) + " Sale en el centro de la imagen, ya conectado al Fluido.",
+		entries.push_back({ "Generador", k.label, std::string(k.help) + " Sale en el centro de la imagen, conectado al Fluido que se edita.",
 			[this, mode, shape](NodeGraph& g, glm::vec2 p) { return addEmitter(g, p, mode, shape); } });
 	}
 	return entries;
