@@ -34,6 +34,11 @@ struct EmitterParamDef {
 const std::vector<FluidParamDef>& fluidParamDefs();
 const std::vector<EmitterParamDef>& emitterParamDefs();
 
+// Cada tipo de emisor usa unos parámetros y los llama a su manera (Empuje o Fuerza, Gotas por segundo o
+// Caudal...). label: "" = el nombre de siempre. shortForm: versión corta, para los nodos.
+std::string emitterParamLabel(const Emitter& e, const std::string& key, bool shortForm);
+bool emitterParamUsed(const Emitter& e, const std::string& key);
+
 // Resultado de evaluar los nodos en un instante.
 struct FluidDrive {
 	FluidParams live;                // lo que usa la simulación ahora (los emisores sin conectar, apagados)
@@ -94,6 +99,8 @@ public:
 	std::string title(const Node& n, const NodeType& t) const override;
 	std::string label(const Node& n, const SocketDef& s) const override;
 	bool inputVisible(const Node& n, const SocketDef& s) const override;
+	bool getOption(const Node& n, const OptionDef& o, int& out) const override;
+	bool setOption(Node& n, const OptionDef& o, int v) override;
 	bool canDelete(const Node& n) const override;
 	void onDelete(const Node& n) override;
 	bool canDuplicate(const Node& n) const override;
@@ -103,7 +110,7 @@ public:
 
 private:
 	Emitter* emitterOf(const Node& n) const;
-	int addEmitter(NodeGraph& g, glm::vec2 pos, int type, bool shots);
+	int addEmitter(NodeGraph& g, glm::vec2 pos, int mode, int shape);
 
 	FluidParams& f;
 	EmitterEditor& editor;

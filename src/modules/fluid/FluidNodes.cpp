@@ -190,18 +190,29 @@ const std::vector<EmitterParamDef>& emitterParamDefs() {
 			[](Emitter& e) { return &e.spread; });
 		num(param("push", "Empuje", "Chorro", 0.0f, kPushReference, "%.0f", "Fuerza con la que sale el líquido (la longitud de la flecha en el visor)."),
 			[](Emitter& e) { return &e.push; });
-		SocketDef rate = param("rate", "Ritmo", "Chorro", 0.1f, 30.0f, "%.2f", "Cuántas gotas (o disparos) suelta cada segundo. 0,1 casi nada; con un Aleatorio, ráfagas.");
+		SocketDef rate = param("rate", "Ritmo", "Chorro", 0.1f, 30.0f, "%.2f",
+			"Gotas: cuántas suelta cada segundo. Chorro continuo: cuánto líquido sale (caudal).");
 		rate.log = true;
 		num(rate, [](Emitter& e) { return &e.rate; });
-		num(param("dropSize", "Tamaño", "Chorro", 0.3f, 12.0f, "%.2f", "Tamaño de gota (grosor del chorro en Disparos)."),
+		num(param("dropSize", "Tamaño", "Chorro", 0.3f, 12.0f, "%.2f", "Tamaño de gota (grosor del chorro en los demás tipos)."),
 			[](Emitter& e) { return &e.dropSize; });
 		num(param("sizeVariation", "Variación", "Chorro", 0.0f, 1.0f, "%.2f", "0 = todas iguales; 1 = unas mucho más grandes que otras."),
 			[](Emitter& e) { return &e.sizeVariation; });
-		num(param("shotLength", "Duración", "Chorro", 0.05f, 2.0f, "%.2f s", "Cuánto dura cada disparo. Más largo = cometa más larga."),
-			[](Emitter& e) { return &e.shotLength; });
-		num(param("shotStart", "Empieza a los", "Chorro", 0.0f, 120.0f, "%.1f s",
-				"Segundo en el que sale el primer disparo, contando desde que empieza la simulación (R). 0 = enseguida."),
+		// Tiempo (en segundos de la línea de tiempo).
+		num(param("shotStart", "Empieza a los", "Tiempo", 0.0f, 120.0f, "%.1f s",
+				"Segundo en el que empieza: el primer disparo, el disparo único o el chorro. 0 = enseguida."),
 			[](Emitter& e) { return &e.shotStart; });
+		SocketDef interval = param("interval", "Separación", "Tiempo", 0.05f, 20.0f, "%.2f s",
+			"Segundos entre un disparo y el siguiente.");
+		interval.log = true;
+		num(interval, [](Emitter& e) { return &e.interval; });
+		num(param("irregularity", "Irregularidad", "Tiempo", 0.0f, 1.0f, "%.2f",
+				"0 = un disparo cada Separación exacta; 1 = entre la mitad y vez y media, al azar."),
+			[](Emitter& e) { return &e.irregularity; });
+		num(param("shotLength", "Duración", "Tiempo", 0.05f, 2.0f, "%.2f s", "Cuánto dura cada disparo. Más largo = cometa más larga."),
+			[](Emitter& e) { return &e.shotLength; });
+		num(param("streamLength", "Duración", "Tiempo", 0.0f, 120.0f, "%.1f s", "Cuánto tiempo sale el chorro. 0 = sin fin."),
+			[](Emitter& e) { return &e.streamLength; });
 		pc.socket = colorParam("color", "Color", "Color", "Color de las gotas (estilos que tiñen cada gota: Iridiscente, Perla, Tinta luminosa).");
 		pc.color = [](Emitter& e) { return &e.color; };
 		d.push_back(pc);
@@ -210,6 +221,33 @@ const std::vector<EmitterParamDef>& emitterParamDefs() {
 		return d;
 	}();
 	return defs;
+}
+
+std::string emitterParamLabel(const Emitter& e, const std::string& key, bool shortForm) {
+	const int m = e.mode;
+	if (key == "rate") return m == Emitter::Stream ? "Caudal" : shortForm ? "Gotas/s" : "Gotas por segundo";
+	if (key == "dropSize") return m == Emitter::Drops ? (shortForm ? "Tamaño" : "Tamaño de gota") : "Grosor";
+	if (key == "push") return m == Emitter::Single ? "Fuerza" : "Empuje";
+	if (key == "shotStart") {
+		if (m == Emitter::Shots) return "Primer disparo";
+		if (m == Emitter::Single) return "Momento";
+		return "Empieza a los";
+	}
+	if (key == "sizeVariation" && !shortForm) return m == Emitter::Drops ? "Variación tamaño" : "Variación grosor";
+	return "";
+}
+
+bool emitterParamUsed(const Emitter& e, const std::string& key) {
+	const int m = e.mode;
+	if (key == "rate") return m == Emitter::Drops || m == Emitter::Stream;
+	if (key == "sizeVariation") return m == Emitter::Drops || m == Emitter::Shots;
+	if (key == "shotStart") return m != Emitter::Drops;
+	if (key == "interval" || key == "irregularity") return m == Emitter::Shots;
+	if (key == "shotLength") return m == Emitter::Shots || m == Emitter::Single;
+	if (key == "streamLength") return m == Emitter::Stream;
+	if (key == "scatter") return m != Emitter::Stream;
+	if (key == "hueStep") return e.colorMode == Emitter::WheelColor;
+	return true;
 }
 
 //--------------------------------------------------------------
@@ -242,7 +280,15 @@ std::vector<NodeType> fluidNodeTypes() {
 		t.category = "Generador";
 		t.help = "Un emisor del visor. Conecta su salida a Fluido › Emisores para que suelte líquido.";
 		t.width = 190.0f;
-		t.addable = false; // se añade con las entradas «Emisor punto / línea / de disparos»
+		t.addable = false; // se añade con las entradas Gotas, Chorro continuo, Disparos y Disparo único
+		// Tipo: vive en el emisor (FluidNodeHost::getOption). Cambiarlo conserva todo lo demás.
+		OptionDef mode;
+		mode.key = "mode";
+		mode.label = "Tipo";
+		for (int m : emitterModeOrder()) mode.items.push_back(emitterModeLabel(m));
+		mode.help = "Gotas: gotas sueltas sin parar. Chorro continuo: sale seguido, como una manguera. "
+			"Disparos: un chorro rápido cada cierto tiempo. Disparo único: un solo golpe de líquido.";
+		t.options.push_back(mode);
 		for (const auto& p : emitterParamDefs()) t.inputs.push_back(p.socket);
 		t.outputs = { outputSocket("emitter", "Emisor", SocketKind::Emitter) };
 		types.push_back(t);
@@ -514,10 +560,8 @@ std::string FluidAnimHost::label(const std::string& path) const {
 	const Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	if (!p) return path;
-	const bool shots = e->mode == Emitter::Shots;
-	if (key == "rate") return shots ? "Disparos por seg." : "Gotas por segundo";
-	if (key == "dropSize") return shots ? "Grosor" : "Tamaño de gota";
-	return p->socket.label;
+	const std::string own = emitterParamLabel(*e, key, false);
+	return own.empty() ? p->socket.label : own;
 }
 
 int FluidAnimHost::order(const std::string& path) const {
@@ -601,25 +645,36 @@ std::string FluidNodeHost::title(const Node& n, const NodeType& t) const {
 
 std::string FluidNodeHost::label(const Node& n, const SocketDef& s) const {
 	if (const Emitter* e = emitterOf(n)) {
-		const bool shots = e->mode == Emitter::Shots;
-		if (s.key == "rate") return shots ? "Disparos/s" : "Gotas/s";
-		if (s.key == "dropSize") return shots ? "Grosor" : "Tamaño";
+		const std::string own = emitterParamLabel(*e, s.key, true);
+		if (!own.empty()) return own;
 	}
 	return s.label;
 }
 
 bool FluidNodeHost::inputVisible(const Node& n, const SocketDef& s) const {
-	if (const Emitter* e = emitterOf(n)) {
-		if (s.key == "shotLength" || s.key == "shotStart") return e->mode == Emitter::Shots;
-		if (s.key == "hueStep") return e->colorMode == Emitter::WheelColor;
-		return true;
-	}
+	if (const Emitter* e = emitterOf(n)) return emitterParamUsed(*e, s.key);
 	if (n.type == "fluid") {
 		// La superficie depende del estilo: Tinta luminosa tiene Intensidad y Relieve; los demás, el material.
 		const bool ink = emissiveStyle(f);
 		if (s.key == "inkGain" || s.key == "inkRelief") return ink;
 		if (s.key == "shine" || s.key == "relief" || s.key == "edge" || s.key == "metal" || s.key == "shadow") return !ink;
 	}
+	return true;
+}
+
+bool FluidNodeHost::getOption(const Node& n, const OptionDef& o, int& out) const {
+	const Emitter* e = emitterOf(n);
+	if (!e || o.key != "mode") return false;
+	const auto& order = emitterModeOrder();
+	out = int(std::find(order.begin(), order.end(), e->mode) - order.begin());
+	return true;
+}
+
+bool FluidNodeHost::setOption(Node& n, const OptionDef& o, int v) {
+	Emitter* e = emitterOf(n);
+	if (!e || o.key != "mode") return false;
+	const auto& order = emitterModeOrder();
+	e->mode = order[std::clamp(v, 0, int(order.size()) - 1)];
 	return true;
 }
 
@@ -648,8 +703,8 @@ void FluidNodeHost::onSelect(const Node& n) {
 	if (n.type == "emitter") editor.select(f, n.bound); // también se selecciona en el visor y en Propiedades
 }
 
-int FluidNodeHost::addEmitter(NodeGraph& g, glm::vec2 pos, int type, bool shots) {
-	editor.add(f, type, { 0.5f, 0.5f }, aspect, shots);
+int FluidNodeHost::addEmitter(NodeGraph& g, glm::vec2 pos, int mode, int shape) {
+	editor.add(f, mode, shape, { 0.5f, 0.5f }, aspect);
 	const uint32_t seed = f.emitters.back().seed;
 	Node& n = g.add("emitter", pos);
 	n.bound = seed;
@@ -660,12 +715,11 @@ int FluidNodeHost::addEmitter(NodeGraph& g, glm::vec2 pos, int type, bool shots)
 
 std::vector<NodeHost::AddEntry> FluidNodeHost::addEntries() {
 	std::vector<AddEntry> entries;
-	entries.push_back({ "Generador", "Emisor punto", "Un emisor nuevo en el centro de la imagen, ya conectado al Fluido.",
-		[this](NodeGraph& g, glm::vec2 p) { return addEmitter(g, p, Emitter::Point, false); } });
-	entries.push_back({ "Generador", "Emisor línea", "Un emisor línea nuevo en el centro de la imagen, ya conectado al Fluido.",
-		[this](NodeGraph& g, glm::vec2 p) { return addEmitter(g, p, Emitter::Line, false); } });
-	entries.push_back({ "Generador", "Emisor de disparos", "Chorros de un color nuevo cada segundo, en cualquier dirección.",
-		[this](NodeGraph& g, glm::vec2 p) { return addEmitter(g, p, Emitter::Point, true); } });
+	for (const auto& k : emitterAddKinds()) {
+		const int mode = k.mode, shape = k.shape;
+		entries.push_back({ "Generador", k.label, std::string(k.help) + " Sale en el centro de la imagen, ya conectado al Fluido.",
+			[this, mode, shape](NodeGraph& g, glm::vec2 p) { return addEmitter(g, p, mode, shape); } });
+	}
 	return entries;
 }
 

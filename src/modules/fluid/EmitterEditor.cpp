@@ -75,9 +75,10 @@ bool nameUsed(const FluidParams& f, const std::string& name) {
 }
 
 // "Emisor N" con el primer número libre.
-std::string nextName(const FluidParams& f) {
+// «Chorro 1», «Chorro 2»...: el primer número libre para ese nombre.
+std::string nextName(const FluidParams& f, const std::string& base) {
 	for (int n = 1;; ++n) {
-		const std::string name = "Emisor " + std::to_string(n);
+		const std::string name = base + " " + std::to_string(n);
 		if (!nameUsed(f, name)) return name;
 	}
 }
@@ -240,8 +241,9 @@ void EmitterEditor::drawEmitter(ImDrawList* dl, const Emitter& e, bool isSelecte
 	}
 
 	// Zona: óvalo fino con el área de donde salen las gotas o los disparos.
+	// El chorro continuo no la usa: siempre sale del emisor.
 	const float zone = std::clamp(e.scatter, 0.0f, 1.0f);
-	if (zone > 0.001f) {
+	if (zone > 0.001f && e.mode != Emitter::Stream) {
 		dl->AddEllipse(iv(c), ImVec2(zone * 0.5f * viewSize.x, zone * 0.5f * viewSize.y), faint, 0.0f, 64, 1.0f);
 	}
 
@@ -427,19 +429,20 @@ void EmitterEditor::startGrab(FluidParams& f, const glm::vec2& mouseNorm) {
 
 bool EmitterEditor::addMenuItems(FluidParams& f, glm::vec2 pos, float aspect) {
 	bool changed = false;
-	if (ImGui::MenuItem("Emisor punto")) changed |= add(f, Emitter::Point, pos, aspect);
-	if (ImGui::MenuItem("Emisor línea")) changed |= add(f, Emitter::Line, pos, aspect);
-	if (ImGui::MenuItem("Emisor de disparos")) changed |= add(f, Emitter::Point, pos, aspect, true);
-	if (ImGui::BeginItemTooltip()) {
-		ImGui::TextUnformatted("Chorros de un color nuevo cada segundo, en cualquier dirección (como el vídeo de referencia).");
-		ImGui::EndTooltip();
+	ImGui::TextDisabled("Emisor");
+	for (const auto& k : emitterAddKinds()) {
+		if (ImGui::MenuItem(k.label)) changed |= add(f, k.mode, k.shape, pos, aspect);
+		if (ImGui::BeginItemTooltip()) {
+			ImGui::TextUnformatted(k.help);
+			ImGui::EndTooltip();
+		}
 	}
 	return changed;
 }
 
-bool EmitterEditor::add(FluidParams& f, int type, glm::vec2 pos, float aspect, bool shots) {
-	Emitter e = shots ? makeShotEmitter(pos, aspect, nextSeed(f)) : makeEmitter(type, pos, f.gravityAngle, aspect, nextSeed(f));
-	e.name = nextName(f);
+bool EmitterEditor::add(FluidParams& f, int mode, int shape, glm::vec2 pos, float aspect) {
+	Emitter e = makeEmitterOfMode(mode, shape, pos, f.gravityAngle, aspect, nextSeed(f));
+	e.name = nextName(f, emitterModeBaseName(mode));
 	f.emitters.push_back(e);
 	selected = int(f.emitters.size()) - 1;
 	renaming = -1;
@@ -662,12 +665,13 @@ bool EmitterEditor::panel(FluidParams& f, float aspect) {
 	}
 
 	const float gap = ImGui::GetStyle().ItemSpacing.x;
-	const float bw = std::max((ImGui::GetContentRegionAvail().x - gap * 3.0f) / 4.0f, 10.0f);
-	if (ImGui::Button("+ Punto", ImVec2(bw, 0))) changed |= add(f, Emitter::Point, { 0.5f, 0.5f }, aspect);
-	tooltip("Añadir un emisor punto en el centro (en el visor: Mayús+A)");
-	ImGui::SameLine();
-	if (ImGui::Button("+ Línea", ImVec2(bw, 0))) changed |= add(f, Emitter::Line, { 0.5f, 0.5f }, aspect);
-	tooltip("Añadir un emisor línea en el centro (en el visor: Mayús+A)");
+	const float bw = std::max((ImGui::GetContentRegionAvail().x - gap * 2.0f) / 3.0f, 10.0f);
+	if (ImGui::Button("+ Añadir", ImVec2(bw, 0))) ImGui::OpenPopup("anadir_emisor");
+	tooltip("Añadir un emisor en el centro: Gotas, Chorro continuo, Disparos o Disparo único (en el visor: Mayús+A)");
+	if (ImGui::BeginPopup("anadir_emisor")) {
+		changed |= addMenuItems(f, { 0.5f, 0.5f }, aspect);
+		ImGui::EndPopup();
+	}
 	ImGui::SameLine();
 	ImGui::BeginDisabled(!hasSelection(f));
 	if (ImGui::Button("Duplicar", ImVec2(bw, 0))) changed |= duplicateSelected(f);
@@ -702,9 +706,29 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		changed = true;
 	}
 
+	// Tipo: cómo suelta el líquido. Cambiarlo conserva posición, color, keyframes y cables.
+	{
+		const auto& order = emitterModeOrder();
+		const int current = int(std::find(order.begin(), order.end(), e.mode) - order.begin());
+		if (ImGui::BeginCombo("Tipo", emitterModeLabel(e.mode))) {
+			for (int i = 0; i < int(order.size()); ++i) {
+				if (ImGui::Selectable(emitterModeLabel(order[i]), i == current) && order[i] != e.mode) {
+					e.mode = order[i];
+					changed = true;
+				}
+			}
+			ImGui::EndCombo();
+		}
+		help("Gotas: gotas sueltas sin parar.\n"
+			"Chorro continuo: sale seguido, como una manguera; eliges cuándo empieza y cuánto dura.\n"
+			"Disparos: un chorro rápido cada cierto tiempo (Separación), que avanza como un cometa.\n"
+			"Disparo único: un solo golpe de líquido, en su Momento, con su Fuerza y su Duración.\n"
+			"Cambiar el tipo conserva la posición, el color, los keyframes y los cables.");
+	}
+
 	int type = e.type;
 	const char* types[] = { "Punto", "Línea" };
-	if (ImGui::Combo("Tipo", &type, types, 2) && type != e.type) {
+	if (ImGui::Combo("Forma", &type, types, 2) && type != e.type) {
 		if (type == Emitter::Line) {
 			const Emitter line = makeEmitter(Emitter::Line, e.a, e.angle, aspect, e.seed);
 			e.a = line.a;
@@ -716,13 +740,10 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		e.type = type;
 		changed = true;
 	}
-	help("Punto: las gotas salen de un sitio.\nLínea: salen repartidas a lo largo de un segmento.");
-
-	const char* modes[] = { "Gotas", "Disparos" };
-	changed |= ImGui::Combo("Modo", &e.mode, modes, 2);
-	help("Gotas: suelta gotas sueltas sin parar.\n"
-		"Disparos: cada cierto tiempo lanza un chorro rápido que avanza como un cometa.");
-	const bool shots = e.mode == Emitter::Shots;
+	help("Punto: el líquido sale de un sitio.\nLínea: sale repartido a lo largo de un segmento "
+		"(el chorro continuo, por toda la línea a la vez, como una cortina).");
+	const int mode = e.mode;
+	const bool drops = mode == Emitter::Drops;
 
 	// Lo que mueve un nodo se ve en morado con el valor de este momento (now) y no se edita a mano.
 	const Emitter& now = shown(e);
@@ -809,42 +830,81 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		changed |= angleDial("Dirección", e.angle, dirHelp);
 	}
 	animEnd();
+	// Los nombres cambian con el tipo (los mismos que en Nodos y en la línea de tiempo).
+	const auto label = [&](const char* key) {
+		static std::string text;
+		text = emitterParamLabel(e, key, false);
+		return text.c_str();
+	};
 	changed |= slider("spread", now.spread, "Apertura", &e.spread, 0.0f, 360.0f, "%.0f°", keep);
-	help("Ancho del chorro. 0° = todas en la misma dirección; 360° = en cualquier dirección.");
-	changed |= slider("push", now.push, "Empuje", &e.push, 0.0f, kPushReference, "%.0f", ImGuiSliderFlags_None);
-	help(shots ? "Velocidad de cada disparo. Es la longitud de la flecha en el visor."
-	           : "Fuerza con la que salen las gotas. Es la longitud de la flecha en el visor.");
-	if (shots) {
-		changed |= slider("rate", now.rate, "Disparos por seg.", &e.rate, 0.1f, 10.0f, "%.2f", ImGuiSliderFlags_Logarithmic | keep);
-		help("Cuántos disparos lanza cada segundo, de media (con algo de variación al azar).");
-		changed |= ImGui::SliderInt("Número de disparos", &e.shotCount, 0, 50, e.shotCount == 0 ? "sin fin" : "%d", keep);
-		help("Cuántos disparos lanza en total. 0 = sin fin. Con 1, un único disparo.\n"
-			"R reinicia la simulación y los vuelve a lanzar igual.");
-		changed |= slider("shotStart", now.shotStart, "Empieza a los", &e.shotStart, 0.0f, 120.0f, "%.1f s", ImGuiSliderFlags_None);
-		help("Segundo en el que sale el primer disparo, contando desde que empieza la simulación (R). 0 = enseguida.");
-		changed |= slider("shotLength", now.shotLength, "Duración", &e.shotLength, 0.05f, 2.0f, "%.2f s", keep);
-		help("Cuánto dura cada disparo. Más largo = cometa más larga.");
-		changed |= slider("dropSize", now.dropSize, "Grosor", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
+	help(mode == Emitter::Stream
+		? "Cuánto se mueve la boca del chorro de lado a lado, como una manguera que se agita. 0° = recto."
+		: "Ancho del chorro. 0° = todas en la misma dirección; 360° = en cualquier dirección.");
+	changed |= slider("push", now.push, label("push"), &e.push, 0.0f, kPushReference, "%.0f", ImGuiSliderFlags_None);
+	help(mode == Emitter::Single ? "Fuerza del disparo: lo rápido y lejos que sale. Es la longitud de la flecha en el visor."
+		: drops ? "Fuerza con la que salen las gotas. Es la longitud de la flecha en el visor."
+		        : "Velocidad con la que sale el líquido. Es la longitud de la flecha en el visor.");
+
+	if (mode == Emitter::Stream) {
+		changed |= slider("rate", now.rate, label("rate"), &e.rate, 0.1f, 30.0f, "%.2f", ImGuiSliderFlags_Logarithmic | keep);
+		help("Cuánto líquido sale cada segundo. 1 = normal; más alto = un chorro más cargado y brillante.");
+		changed |= slider("dropSize", now.dropSize, label("dropSize"), &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
 		help("Grosor del chorro. Es el círculo que se ve alrededor del emisor punto.");
-		changed |= slider("sizeVariation", now.sizeVariation, "Variación grosor", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
+		ImGui::SeparatorText("Tiempo");
+		changed |= slider("shotStart", now.shotStart, label("shotStart"), &e.shotStart, 0.0f, 120.0f, "%.1f s", ImGuiSliderFlags_None);
+		help("Segundo de la línea de tiempo en el que empieza a salir el chorro. 0 = desde el principio.");
+		changed |= slider("streamLength", now.streamLength, "Duración", &e.streamLength, 0.0f, 120.0f,
+			e.streamLength <= 0.0f ? "sin fin" : "%.1f s", ImGuiSliderFlags_None);
+		help("Cuántos segundos está saliendo el chorro, sin parar. 0 = sin fin.");
+	} else if (mode == Emitter::Shots) {
+		changed |= slider("dropSize", now.dropSize, label("dropSize"), &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
+		help("Grosor de cada disparo. Es el círculo que se ve alrededor del emisor punto.");
+		changed |= slider("sizeVariation", now.sizeVariation, label("sizeVariation"), &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
 		help("0 = todos los disparos iguales; 1 = unos mucho más gruesos que otros.");
+		ImGui::SeparatorText("Tiempo");
+		changed |= slider("shotStart", now.shotStart, label("shotStart"), &e.shotStart, 0.0f, 120.0f, "%.1f s", ImGuiSliderFlags_None);
+		help("Segundo de la línea de tiempo en el que sale el primer disparo. 0 = enseguida.");
+		changed |= slider("interval", now.interval, "Separación", &e.interval, 0.05f, 20.0f, "%.2f s", ImGuiSliderFlags_Logarithmic | keep);
+		help("Segundos entre un disparo y el siguiente. 0,5 = dos disparos por segundo.");
+		changed |= slider("irregularity", now.irregularity, "Irregularidad", &e.irregularity, 0.0f, 1.0f, "%.2f", keep);
+		help("0 = un disparo cada Separación exacta, como un metrónomo.\n"
+			"1 = cada espera es al azar, entre la mitad y vez y media de la Separación.");
+		changed |= ImGui::SliderInt("Número de disparos", &e.shotCount, 0, 50, e.shotCount == 0 ? "sin fin" : "%d", keep);
+		help("Cuántos disparos lanza en total. 0 = sin fin.\nPara uno solo, usa el tipo «Disparo único».");
+		changed |= slider("shotLength", now.shotLength, "Duración", &e.shotLength, 0.05f, 2.0f, "%.2f s", keep);
+		help("Cuánto dura cada disparo. Más largo = cometa más larga y más líquido.");
+	} else if (mode == Emitter::Single) {
+		changed |= slider("dropSize", now.dropSize, label("dropSize"), &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
+		help("Grosor del disparo. Es el círculo que se ve alrededor del emisor punto.");
+		ImGui::SeparatorText("Tiempo");
+		changed |= slider("shotStart", now.shotStart, label("shotStart"), &e.shotStart, 0.0f, 120.0f, "%.1f s", ImGuiSliderFlags_None);
+		help("Segundo de la línea de tiempo en el que sale el disparo. 0 = nada más empezar.");
+		changed |= slider("shotLength", now.shotLength, "Duración", &e.shotLength, 0.05f, 2.0f, "%.2f s", keep);
+		help("Cuánto dura el disparo. Más largo = más cantidad de líquido y una cometa más larga.");
 	} else {
-		changed |= slider("rate", now.rate, "Gotas por segundo", &e.rate, 0.1f, 30.0f, "%.1f", ImGuiSliderFlags_Logarithmic | keep);
+		changed |= slider("rate", now.rate, label("rate"), &e.rate, 0.1f, 30.0f, "%.1f", ImGuiSliderFlags_Logarithmic | keep);
 		help("Cuántas gotas suelta el emisor cada segundo.");
-		changed |= slider("dropSize", now.dropSize, "Tamaño de gota", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
+		changed |= slider("dropSize", now.dropSize, label("dropSize"), &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
 		help("Es el círculo que se ve alrededor del emisor punto.");
-		changed |= slider("sizeVariation", now.sizeVariation, "Variación tamaño", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
+		changed |= slider("sizeVariation", now.sizeVariation, label("sizeVariation"), &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
 		help("0 = todas las gotas iguales; 1 = unas mucho más grandes que otras.");
 	}
-	changed |= slider("scatter", now.scatter, "Zona", &e.scatter, 0.0f, 1.0f, "%.2f", keep);
-	help("De dónde sale cada gota o disparo. 0 = del emisor; 1 = de cualquier sitio de la imagen "
-		"(con el emisor en el centro). Es el óvalo fino del visor.");
+
+	ImGui::SeparatorText("Lugar");
+	if (emitterParamUsed(e, "scatter")) {
+		changed |= slider("scatter", now.scatter, "Zona", &e.scatter, 0.0f, 1.0f, "%.2f", keep);
+		help("De dónde sale cada gota o disparo. 0 = del emisor; 1 = de cualquier sitio de la imagen "
+			"(con el emisor en el centro). Es el óvalo fino del visor.");
+	}
 	changed |= slider("wanderAmount", now.wanderAmount, "Recorrido", &e.wanderAmount, 0.0f, 1.0f, "%.2f", keep);
 	help(e.type == Emitter::Line
-		? "0 = gotas por toda la línea. Más alto = salen de un punto que va y viene de punta a punta."
+		? (mode == Emitter::Stream
+			? "0 = el chorro sale por toda la línea. Más alto = la boca se estrecha y va y viene de punta a punta."
+			: "0 = gotas por toda la línea. Más alto = salen de un punto que va y viene de punta a punta.")
 		: "Cuánto se balancea el punto de lado a lado (la línea fina del visor).");
 	changed |= slider("wanderSpeed", now.wanderSpeed, "Vel. recorrido", &e.wanderSpeed, 0.0f, 5.0f, "%.2f", keep);
 	help("Lo rápido que va y viene el recorrido.");
+	ImGui::SeparatorText("Color");
 	animBegin(emitterPath(e.seed, "color"));
 	if (driven(e, "color")) {
 		ofFloatColor c = now.color;
@@ -859,11 +919,16 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		"Con «Al azar» o «Rueda» cambia el tono, pero se mantienen la saturación y el brillo de este color.");
 	const char* colorModes[] = { "Fijo", "Al azar", "Rueda" };
 	changed |= ImGui::Combo("Modo de color", &e.colorMode, colorModes, 3);
-	help("Fijo: siempre este color.\nAl azar: un tono nuevo en cada gota o disparo.\n"
-		"Rueda: el tono avanza un paso cada vez, dando la vuelta a la rueda de color.");
+	help(mode == Emitter::Stream
+		? "Fijo: siempre este color.\nAl azar: un tono al azar cada vez que empieza el chorro.\n"
+		  "Rueda: el tono va girando mientras sale el chorro (Paso de color = grados por segundo)."
+		: "Fijo: siempre este color.\nAl azar: un tono nuevo en cada gota o disparo.\n"
+		  "Rueda: el tono avanza un paso cada vez, dando la vuelta a la rueda de color.");
 	if (e.colorMode == Emitter::WheelColor) {
 		changed |= slider("hueStep", now.hueStep, "Paso de color", &e.hueStep, 0.0f, 360.0f, "%.0f°", keep);
-		help("Cuánto gira el tono cada vez. 137° reparte bien los colores; 10° hace un degradado lento.");
+		help(mode == Emitter::Stream
+			? "Grados que gira el tono cada segundo. 30° = un arcoíris lento; 360° = una vuelta entera por segundo."
+			: "Cuánto gira el tono cada vez. 137° reparte bien los colores; 10° hace un degradado lento.");
 	}
 
 	ImGui::PopItemWidth();

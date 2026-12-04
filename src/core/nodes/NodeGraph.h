@@ -149,6 +149,9 @@ public:
 	virtual std::string title(const Node&, const NodeType& t) const { return t.label; }
 	virtual std::string label(const Node&, const SocketDef& s) const { return s.label; }
 	virtual bool inputVisible(const Node&, const SocketDef&) const { return true; }
+	// true si el valor de esa opción vive fuera del nodo (el Tipo de un Emisor vive en el emisor).
+	virtual bool getOption(const Node&, const OptionDef&, int& out) const { return false; }
+	virtual bool setOption(Node&, const OptionDef&, int) { return false; }
 	virtual bool canDelete(const Node&) const { return true; }
 	virtual void onDelete(const Node&) {}
 	virtual bool canDuplicate(const Node&) const { return true; }

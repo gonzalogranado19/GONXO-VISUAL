@@ -389,22 +389,21 @@ bool NodeEditor::drawNode(Node& n, const NodeType* t, NodeHost& host, NodeEval& 
 				const OptionDef& o = t->options[row.index];
 				ImGui::PushID(o.key.c_str());
 				ImGui::SetCursorScreenPos(ImVec2(L.min.x + padX, wy));
-				const int v = n.option(o);
+				int v = n.option(o);
+				if (host.getOption(n, o, v) && !o.items.empty()) v = std::clamp(v, 0, int(o.items.size()) - 1);
+				const auto setOption = [&](int value) {
+					if (!host.setOption(n, o, value)) n.options[o.key] = value;
+					changed = true;
+				};
 				if (o.items.empty()) {
 					bool b = v != 0;
-					if (ImGui::Checkbox(o.label.c_str(), &b)) {
-						n.options[o.key] = b ? 1 : 0;
-						changed = true;
-					}
+					if (ImGui::Checkbox(o.label.c_str(), &b)) setOption(b ? 1 : 0);
 					if (!o.help.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) tip = o.help;
 				} else {
 					ImGui::SetNextItemWidth(innerW);
 					if (ImGui::BeginCombo("##opcion", o.items[v].c_str())) {
 						for (int i = 0; i < int(o.items.size()); ++i) {
-							if (ImGui::Selectable(o.items[i].c_str(), i == v) && i != v) {
-								n.options[o.key] = i;
-								changed = true;
-							}
+							if (ImGui::Selectable(o.items[i].c_str(), i == v) && i != v) setOption(i);
 						}
 						ImGui::EndCombo();
 					} else if (!o.help.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
@@ -947,7 +946,8 @@ int NodeEditor::addMenu(NodeGraph& g, const NodeRegistry& reg, NodeHost& host, g
 		for (const auto& e : entries) {
 			if (fold(e.label).find(f) == std::string::npos && fold(e.category).find(f) == std::string::npos) continue;
 			const std::string item = e.label + "##" + e.category;
-			if (ImGui::MenuItem(item.c_str(), e.category.c_str()) || (enter && shown == 0 && !created)) created = e.create(g, pos);
+			const std::string where = "   " + e.category; // un hueco para que no se pegue al nombre
+			if (ImGui::MenuItem(item.c_str(), where.c_str()) || (enter && shown == 0 && !created)) created = e.create(g, pos);
 			++shown;
 		}
 		if (!shown) ImGui::TextDisabled("Ningún nodo se llama así");
