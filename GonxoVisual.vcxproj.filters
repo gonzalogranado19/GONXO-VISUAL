@@ -31,6 +31,9 @@
     <Filter Include="src\core">
       <UniqueIdentifier>{6378827E-0DAD-5EAD-ACD6-C1A2A78ACB98}</UniqueIdentifier>
     </Filter>
+    <Filter Include="src\core\anim">
+      <UniqueIdentifier>{36C3CEC8-3FF2-5A4E-89FC-02C71B45D572}</UniqueIdentifier>
+    </Filter>
     <Filter Include="src\core\nodes">
       <UniqueIdentifier>{C3302F3C-5FD1-5AE1-98C1-238CC2C50966}</UniqueIdentifier>
     </Filter>
@@ -53,6 +56,18 @@
     </ClCompile>
     <ClCompile Include="src\core\Ui.cpp">
       <Filter>src\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\WinFiles.cpp">
+      <Filter>src\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\anim\AnimUi.cpp">
+      <Filter>src\core\anim</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\anim\Animation.cpp">
+      <Filter>src\core\anim</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\anim\TimelineEditor.cpp">
+      <Filter>src\core\anim</Filter>
     </ClCompile>
     <ClCompile Include="src\core\nodes\CoreNodes.cpp">
       <Filter>src\core\nodes</Filter>
@@ -151,6 +166,18 @@
     </ClInclude>
     <ClInclude Include="src\core\Version.h">
       <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\WinFiles.h">
+      <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\anim\AnimUi.h">
+      <Filter>src\core\anim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\anim\Animation.h">
+      <Filter>src\core\anim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\anim\TimelineEditor.h">
+      <Filter>src\core\anim</Filter>
     </ClInclude>
     <ClInclude Include="src\core\nodes\CoreNodes.h">
       <Filter>src\core\nodes</Filter>
