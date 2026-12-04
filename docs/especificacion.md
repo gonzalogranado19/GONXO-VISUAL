@@ -112,8 +112,11 @@ Simulación 2D en GPU a baja resolución, dibujada a la resolución final. Grave
 desvanecimiento; emisores animables; obstáculos y máscaras desde imagen o vídeo; material líquido; repetible con
 la misma semilla.
 
-Emisores de gotas o de disparos (chorros que avanzan como un cometa), con zona de salida y color fijo, al azar o en
-rueda. Estilo «Tinta luminosa» con resplandor y paredes cerradas para acercarse al vídeo de referencia de Gonzalo
+Emisores de cuatro tipos, como los tipos de luz de Blender: Gotas, Chorro continuo (sale seguido durante un
+tiempo, también a lo largo de una línea), Disparos (chorros que avanzan como un cometa, cada «Separación» segundos,
+con Irregularidad) y Disparo único (en su Momento, con Fuerza y Duración). Zona de salida y color fijo, al azar o
+en rueda. **Estado en la v0.6** (`docs/plan-v0.6.md`): los cuatro tipos, con su tiempo en segundos de la línea de
+tiempo. Estilo «Tinta luminosa» con resplandor y paredes cerradas para acercarse al vídeo de referencia de Gonzalo
 (tinta de colores puros, un disparo de color nuevo cada segundo, el color acumulado en los bordes).
 
 ## Módulo de ambilight

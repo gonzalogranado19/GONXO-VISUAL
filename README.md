@@ -69,7 +69,7 @@ Emisores (con el ratón sobre el visor, como en Blender):
 
 | Tecla | Acción |
 | --- | --- |
-| Mayús+A | Añadir emisor (Punto, Línea o Disparos) donde está el ratón |
+| Mayús+A | Añadir emisor donde está el ratón: Gotas, Gotas en línea, Chorro continuo, Disparos o Disparo único |
 | Clic / arrastrar | Seleccionar / mover. Arrastra la punta de la flecha para cambiar dirección y empuje (Ctrl: pasos de 15°) |
 | G | Mover con el ratón (clic o Intro confirma, clic derecho o Esc cancela) |
 | Mayús+D | Duplicar y mover |
@@ -93,6 +93,11 @@ Nodos (panel debajo del visor, con el ratón encima, como en Blender):
 
 Ejemplo: Mayús+A → «Oscilador», y arrastra su salida «Valor» hasta Fluido › Resplandor › Intensidad: el
 resplandor late. Lo que mueve un nodo sale en morado en Propiedades.
+
+Tipos de emisor (en Propiedades › Tipo, o en su nodo; cambiarlo conserva posición, color, keyframes y cables):
+**Gotas** sueltas sin parar; **Chorro continuo**, que sale seguido desde «Empieza a los» durante «Duración»
+(0 = sin fin); **Disparos**, uno cada «Separación» segundos; y **Disparo único**, en su «Momento», con su Fuerza
+y su Duración.
 
 Para empezar rápido con tinta de colores: **Archivo → Nuevo desde ejemplo → Tinta y disparos**
 (estilo Tinta luminosa con resplandor, un emisor de disparos y paredes cerradas).

@@ -67,4 +67,7 @@ Blender; osciladores y otros nodos de control mueven cualquier parámetro del fl
 v0.5 – línea de tiempo, zoom del visor y secuencia PNG (`docs/plan-v0.5.md`): hecha en la rama
 `feature/linea-tiempo` (formato 5). Keyframes con rombo/I en Propiedades (`src/core/anim/`), simulación con pasos
 fijos por fotograma (determinista), exportación PNG en la carpeta elegida (`src/core/WinFiles.*`, rutas UTF-8).
+v0.6 – tipos de emisor (`docs/plan-v0.6.md`): hecha en la rama `feature/tipos-emisor` (formato 6). `Emitter::mode` =
+Gotas, Disparos, Chorro continuo o Disparo único; nombres y visibilidad de cada ajuste según el tipo en
+`emitterParamLabel` / `emitterParamUsed` (FluidNodes), compartidos por Propiedades, Nodos y línea de tiempo.
 **Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, ambilight o audio).

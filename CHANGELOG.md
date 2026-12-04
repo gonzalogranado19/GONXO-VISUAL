@@ -70,6 +70,18 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 - Sección Exportar en Propiedades: carpeta (Elegir… con la ventana de Windows, o escribiéndola; se crea si no
   existe; admite tildes y «ñ»), Abrir carpeta, nombre y rango (área de trabajo o todo). Exportar secuencia PNG
   (Ctrl+F12) con barra de progreso, tiempo restante y Cancelar (Esc); los PNG se guardan en paralelo.
+- Cuatro tipos de emisor (v0.6), como los tipos de luz de Blender: Gotas, **Chorro continuo**, Disparos y
+  **Disparo único**. Se elige en «Tipo» (Propiedades o en su nodo); cambiarlo conserva posición, color, keyframes y
+  cables. Cada tipo enseña solo sus ajustes, con su nombre (Caudal, Separación, Momento, Fuerza…), igual en
+  Propiedades, en Nodos y en la línea de tiempo.
+- Chorro continuo: sale sin parar, como una manguera, desde «Empieza a los» durante «Duración» segundos
+  (0 = sin fin), con Caudal y Grosor. En Línea sale por toda la línea a la vez, como una cortina; la Apertura lo
+  mece suavemente y con Rueda el color gira (Paso de color = grados por segundo).
+- Disparos: «Separación» en segundos entre un disparo y el siguiente, e «Irregularidad» (0 = exacta,
+  1 = al azar entre la mitad y vez y media).
+- Disparo único: un solo golpe de líquido en su «Momento», con Fuerza, Duración y Grosor.
+- Los menús Añadir (Mayús+A en el visor y en Nodos, y el botón «+ Añadir» de la lista de emisores) tienen Gotas,
+  Gotas en línea, Chorro continuo, Disparos y Disparo único, cada uno con valores pensados para su tipo.
 
 ### Cambiado
 - Los emisores sustituyen a «Fuentes de líquido» (número de fuentes, dirección, ritmo, tamaño, empuje y
@@ -88,6 +100,16 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 - Exportar fotograma actual (F12) pasa de la sección Salida a la sección Exportar y guarda en la carpeta elegida
   con el nombre que tendría en la secuencia (nombre_0042.png). La simulación se recalcula desde el fotograma 0,
   así que sale idéntico al de la secuencia.
+- Formato de proyecto 6: tipos de emisor y Separación, Irregularidad y Duración del chorro. En los proyectos
+  de formato 1 a 5, los emisores de Disparos pasan de «Disparos por segundo» a la misma Separación media con
+  Irregularidad 1, y salen igual que antes; sus keyframes pasan a Separación. Un cable que movía «Disparos por
+  segundo» pasa a mover «Separación» (revisa su rango: ahora son segundos).
+- En la lista de emisores, «+ Punto» y «+ Línea» pasan a ser un solo botón «+ Añadir» con todos los tipos.
+  En Propiedades, el antiguo «Tipo» (Punto / Línea) se llama ahora «Forma», y los ajustes van en grupos
+  (Tiempo, Lugar, Color).
+
+### Corregido
+- En el buscador de Mayús+A del panel Nodos, el nombre y la categoría ya no se pegan.
 
 ## [0.1.0] - 2026-12-02
 
