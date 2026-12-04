@@ -51,6 +51,15 @@
     <ClCompile Include="src\ofApp.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="src\ofAppPanels.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ofAppProject.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\Layer.cpp">
+      <Filter>src\core</Filter>
+    </ClCompile>
     <ClCompile Include="src\core\Project.cpp">
       <Filter>src\core</Filter>
     </ClCompile>
@@ -77,6 +86,9 @@
     </ClCompile>
     <ClCompile Include="src\core\nodes\NodeGraph.cpp">
       <Filter>src\core\nodes</Filter>
+    </ClCompile>
+    <ClCompile Include="src\modules\fluid\CompPlayer.cpp">
+      <Filter>src\modules\fluid</Filter>
     </ClCompile>
     <ClCompile Include="src\modules\fluid\EmitterEditor.cpp">
       <Filter>src\modules\fluid</Filter>
@@ -158,6 +170,12 @@
     <ClInclude Include="src\ofApp.h">
       <Filter>src</Filter>
     </ClInclude>
+    <ClInclude Include="src\ofAppShared.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\Layer.h">
+      <Filter>src\core</Filter>
+    </ClInclude>
     <ClInclude Include="src\core\Project.h">
       <Filter>src\core</Filter>
     </ClInclude>
@@ -187,6 +205,9 @@
     </ClInclude>
     <ClInclude Include="src\core\nodes\NodeGraph.h">
       <Filter>src\core\nodes</Filter>
+    </ClInclude>
+    <ClInclude Include="src\modules\fluid\CompPlayer.h">
+      <Filter>src\modules\fluid</Filter>
     </ClInclude>
     <ClInclude Include="src\modules\fluid\EmitterEditor.h">
       <Filter>src\modules\fluid</Filter>

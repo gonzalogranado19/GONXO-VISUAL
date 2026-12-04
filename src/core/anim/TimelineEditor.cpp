@@ -43,6 +43,22 @@ void setDuration(Timeline& t, int frames) {
 	t.clampAll();
 }
 
+// Ojo de visibilidad de una capa (abierto o cerrado), centrado en c.
+void drawEye(ImDrawList* dl, ImVec2 c, float s, bool open, ImU32 col) {
+	const float w = s * 0.32f, h = s * 0.18f;
+	if (open) {
+		dl->PathLineTo(ImVec2(c.x - w, c.y));
+		dl->PathBezierCubicCurveTo(ImVec2(c.x - w * 0.5f, c.y - h * 1.6f), ImVec2(c.x + w * 0.5f, c.y - h * 1.6f), ImVec2(c.x + w, c.y));
+		dl->PathBezierCubicCurveTo(ImVec2(c.x + w * 0.5f, c.y + h * 1.6f), ImVec2(c.x - w * 0.5f, c.y + h * 1.6f), ImVec2(c.x - w, c.y));
+		dl->PathStroke(col, ImDrawFlags_Closed, 1.5f);
+		dl->AddCircleFilled(c, h * 0.75f, col);
+	} else {
+		dl->PathLineTo(ImVec2(c.x - w, c.y - h * 0.3f));
+		dl->PathBezierCubicCurveTo(ImVec2(c.x - w * 0.5f, c.y + h * 1.1f), ImVec2(c.x + w * 0.5f, c.y + h * 1.1f), ImVec2(c.x + w, c.y - h * 0.3f));
+		dl->PathStroke(col, ImDrawFlags_None, 1.5f);
+	}
+}
+
 // Botones de la cabecera, como los de After Effects: |<  <|  >  |>  >|
 enum Icon { First, Prev, Play, Pause, Next, Last };
 
@@ -322,11 +338,36 @@ void TimelineEditor::header(Timeline& t, Animation& a, Transport& tr, bool& chan
 }
 
 //--------------------------------------------------------------
-bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& tr) {
+bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& tr, Layers* layers) {
 	bool changed = false;
 	t.clampAll();
 	tr.frame = std::clamp(tr.frame, 0, t.lastFrame());
 	header(t, a, tr, changed);
+	if (layers && !layers->list) layers = nullptr;
+	const auto findLayer = [&](uint32_t id) -> Layer* {
+		if (!layers) return nullptr;
+		for (auto& l : *layers->list) {
+			if (l.id == id) return &l;
+		}
+		return nullptr;
+	};
+	const auto layerIndex = [&](uint32_t id) {
+		for (int i = 0; layers && i < int(layers->list->size()); ++i) {
+			if ((*layers->list)[i].id == id) return i;
+		}
+		return -1;
+	};
+	const auto sourceDuration = [&](const Layer& l) { return std::max(layers && layers->duration ? layers->duration(l.comp) : 1, 1); };
+	if (layers && !findLayer(layers->selected)) layers->selected = 0;
+	// Subir o bajar la capa seleccionada (la primera de la lista es la de arriba).
+	const auto moveLayer = [&](int dir) {
+		const int i = layers ? layerIndex(layers->selected) : -1;
+		const int j = i + dir;
+		if (i < 0 || j < 0 || j >= int(layers->list->size())) return false;
+		std::swap((*layers->list)[i], (*layers->list)[j]);
+		message = dir < 0 ? "Capa subida" : "Capa bajada";
+		return true;
+	};
 
 	// Lo seleccionado que ya no existe (deshacer, emisor borrado...) deja de estarlo.
 	for (auto it = selection.begin(); it != selection.end();) {
@@ -349,7 +390,21 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 	areaX1 = bodyMax.x - 8.0f;
 	if (pxPerFrame <= 0.0) fit(t);
 
-	const std::vector<Row> rows = buildRows(a, host);
+	// Filas: primero las capas (composición general), después los parámetros animados.
+	std::vector<Row> rows;
+	if (layers) {
+		for (const auto& l : *layers->list) {
+			Row r;
+			r.kind = RowKind::Layer;
+			r.layer = l.id;
+			r.label = l.name;
+			rows.push_back(r);
+		}
+	}
+	{
+		const std::vector<Row> anim = buildRows(a, host);
+		rows.insert(rows.end(), anim.begin(), anim.end());
+	}
 	const float rowsH = bodyMax.y - rowsY0;
 	scrollY = std::clamp(scrollY, 0.0f, std::max(float(rows.size()) * rowH - rowsH, 0.0f));
 	const auto rowTop = [&](int i) { return rowsY0 + float(i) * rowH - scrollY; };
@@ -363,6 +418,18 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 	const bool tipReady = ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip);
 	ImGuiIO& io = ImGui::GetIO();
 	const ImVec2 m = io.MousePos;
+	// Composición arrastrada desde el panel Proyecto: capa nueva donde se suelta.
+	int dropPreview = -1;
+	if (layers && ImGui::BeginDragDropTarget()) {
+		if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("GV_COMP", ImGuiDragDropFlags_AcceptBeforeDelivery)) {
+			dropPreview = m.x >= areaX0 ? std::clamp(int(std::lround(xToFrame(m.x))), 0, t.lastFrame()) : tr.frame;
+			if (p->IsDelivery() && p->DataSize == int(sizeof(uint32_t))) {
+				layers->dropComp = *static_cast<const uint32_t*>(p->Data);
+				layers->dropFrame = dropPreview;
+			}
+		}
+		ImGui::EndDragDropTarget();
+	}
 	const bool inArea = m.x >= areaX0;
 	const bool inRuler = m.y < bodyMin.y + rulerH;
 	const bool inWork = !inRuler && m.y < rowsY0;
@@ -388,6 +455,20 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 	if (overStartHandle || overEndHandle || drag == Drag::WorkStart || drag == Drag::WorkEnd) {
 		ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
 	}
+	// Capa bajo el ratón: su barra y sus extremos (para recortarla).
+	enum LayerPart { PartNone, PartBody, PartIn, PartOut };
+	LayerPart layerPart = PartNone;
+	Layer* hoverLayer = hoverRow && hoverRow->kind == RowKind::Layer ? findLayer(hoverRow->layer) : nullptr;
+	if (hoverLayer && inArea) {
+		const float bx0 = frameToX(hoverLayer->in), bx1 = frameToX(hoverLayer->out + 1);
+		if (std::abs(m.x - bx0) <= 5.0f) layerPart = PartIn;
+		else if (std::abs(m.x - bx1) <= 5.0f) layerPart = PartOut;
+		else if (m.x > bx0 && m.x < bx1) layerPart = PartBody;
+	}
+	if ((hovered && drag == Drag::None && (layerPart == PartIn || layerPart == PartOut)) || drag == Drag::LayerIn || drag == Drag::LayerOut) {
+		ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+	}
+	const bool doubleClick = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
 
 	// Rueda: zoom en el tiempo hacia el ratón. Mayús+rueda (o sobre los nombres): subir y bajar. Ctrl+rueda: desplazar.
 	if (hovered && io.MouseWheel != 0.0f) {
@@ -425,6 +506,39 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 			} else {
 				drag = Drag::Scrub;
 				tr.playing = false;
+			}
+		} else if (inArea && hoverLayer) {
+			// Barra de una capa: seleccionar y mover o recortar; doble clic abre su composición.
+			if (layerPart == PartNone) {
+				layers->selected = 0;
+				drag = Drag::Scrub;
+				tr.playing = false;
+			} else {
+				layers->selected = hoverLayer->id;
+				selection.clear();
+				if (doubleClick && layerPart == PartBody) {
+					layers->openComp = hoverLayer->comp;
+				} else {
+					drag = layerPart == PartIn ? Drag::LayerIn : layerPart == PartOut ? Drag::LayerOut : Drag::LayerMove;
+					dragLayer = *hoverLayer;
+					dragAnim = a;
+					dragX = m.x;
+					dragMoved = false;
+				}
+			}
+		} else if (!inArea && hoverLayer) {
+			// Columna de nombres de una capa: ojo, solo y nombre.
+			const float s = rowH;
+			if (m.x < bodyMin.x + s) {
+				hoverLayer->visible = !hoverLayer->visible;
+				changed = true;
+			} else if (m.x < bodyMin.x + s * 2.0f) {
+				hoverLayer->solo = !hoverLayer->solo;
+				changed = true;
+			} else {
+				layers->selected = hoverLayer->id;
+				selection.clear();
+				if (doubleClick) layers->openComp = hoverLayer->comp;
 			}
 		} else if (inArea && m.y >= rowsY0) {
 			const std::vector<KeyRef> keys = hoverRow && hitFrame >= 0 ? keysAt(a, *hoverRow, hitFrame) : std::vector<KeyRef>();
@@ -506,6 +620,37 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 			}
 			break;
 		}
+		case Drag::LayerMove:
+		case Drag::LayerIn:
+		case Drag::LayerOut: {
+			Layer* l = findLayer(dragLayer.id);
+			if (!l || !(dragMoved || ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f))) break;
+			dragMoved = true;
+			const Layer before = *l;
+			const int d = int(std::lround((m.x - dragX) / pxPerFrame));
+			const int lastSource = dragLayer.start + sourceDuration(dragLayer) - 1;
+			if (drag == Drag::LayerMove) {
+				// Mover: toda la capa (su composición empieza en start), con sus keyframes, como en After Effects.
+				l->start = dragLayer.start + d;
+				l->in = dragLayer.in + d;
+				l->out = dragLayer.out + d;
+				if (l->start != before.start) {
+					const std::string prefix = "layer." + std::to_string(l->id) + ".";
+					for (auto& track : a.tracks) {
+						const Track* from = track.path.rfind(prefix, 0) == 0 ? dragAnim.track(track.path) : nullptr;
+						if (!from) continue;
+						track.keys = from->keys;
+						for (auto& k : track.keys) k.frame += d;
+					}
+				}
+			} else if (drag == Drag::LayerIn) {
+				l->in = std::clamp(dragLayer.in + d, dragLayer.start, l->out);
+			} else {
+				l->out = std::clamp(dragLayer.out + d, l->in, lastSource);
+			}
+			if (l->start != before.start || l->in != before.in || l->out != before.out) changed = true;
+			break;
+		}
 		case Drag::Keys:
 			if (dragMoved || ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f)) {
 				int d = int(std::lround((m.x - dragX) / pxPerFrame));
@@ -540,12 +685,47 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 			}
 		} else if (drag == Drag::Keys && dragMoved && dragDelta != 0) {
 			message = "Keyframes movidos " + std::to_string(dragDelta) + " fotogramas";
+		} else if (dragMoved && (drag == Drag::LayerMove || drag == Drag::LayerIn || drag == Drag::LayerOut)) {
+			if (const Layer* l = findLayer(dragLayer.id)) {
+				message = l->name + ": del fotograma " + std::to_string(l->in) + " al " + std::to_string(l->out)
+					+ (drag == Drag::LayerMove ? "" : " (recortada)");
+			}
 		}
 		drag = Drag::None;
 	}
 
+	// Clic derecho sobre una capa: su menú.
+	if (hovered && hoverLayer && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+		layers->selected = hoverLayer->id;
+		ImGui::OpenPopup("menu_capa");
+	}
+	if (layers && ImGui::BeginPopup("menu_capa")) {
+		Layer* l = findLayer(layers->selected);
+		if (!l) {
+			ImGui::CloseCurrentPopup();
+		} else {
+			ImGui::TextDisabled("%s", l->name.c_str());
+			ImGui::Separator();
+			if (ImGui::MenuItem("Abrir composición", "doble clic")) layers->openComp = l->comp;
+			const int i = layerIndex(l->id);
+			if (ImGui::MenuItem("Subir", "Ctrl+]", false, i > 0)) changed |= moveLayer(-1);
+			if (ImGui::MenuItem("Bajar", "Ctrl+[", false, i + 1 < int(layers->list->size()))) changed |= moveLayer(1);
+			if (ImGui::MenuItem("Visible", "", l->visible)) {
+				l->visible = !l->visible;
+				changed = true;
+			}
+			if (ImGui::MenuItem("Solo", "", l->solo)) {
+				l->solo = !l->solo;
+				changed = true;
+			}
+			ImGui::Separator();
+			if (ImGui::MenuItem("Borrar capa", "Supr")) layers->deleteLayer = l->id;
+		}
+		ImGui::EndPopup();
+	}
+
 	// Clic derecho sobre las filas: menú de interpolación.
-	if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && inArea && m.y >= rowsY0) {
+	if (hovered && !hoverLayer && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && inArea && m.y >= rowsY0) {
 		if (hoverRow && hitFrame >= 0) {
 			const std::vector<KeyRef> keys = keysAt(a, *hoverRow, hitFrame);
 			const bool allSelected = std::all_of(keys.begin(), keys.end(), [&](const KeyRef& k) { return selection.count(k) > 0; });
@@ -575,7 +755,16 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 	// Atajos con el ratón sobre la línea de tiempo.
 	if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !io.WantTextInput && drag == Drag::None) {
 		if (ImGui::IsKeyChordPressed(ImGuiKey_X) || ImGui::IsKeyChordPressed(ImGuiKey_Delete)) {
-			changed |= deleteSelection(a);
+			// Primero los keyframes seleccionados; si no hay, la capa seleccionada.
+			if (!selection.empty()) changed |= deleteSelection(a);
+			else if (layers && layers->selected) layers->deleteLayer = layers->selected;
+		} else if (layers && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_RightBracket)) {
+			// Ctrl+] / Ctrl+[ de After Effects: las dos teclas a la derecha de la P. En un teclado español son
+			// + (llega como ]) y ` (llega como acento grave).
+			changed |= moveLayer(-1);
+		} else if (layers && (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_LeftBracket) ||
+			ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_GraveAccent))) {
+			changed |= moveLayer(1);
 		} else if (ImGui::IsKeyChordPressed(ImGuiKey_F9)) {
 			changed |= setInterpolation(a, 1);
 		} else if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_F9)) {
@@ -666,6 +855,32 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 		const Row& r = rows[i];
 		const float y0 = rowTop(i), y1 = y0 + rowH;
 		if (y1 < rowsY0 || y0 > bodyMax.y) continue;
+		if (r.kind == RowKind::Layer) {
+			// Barra de la capa (verde azulado, como las precomposiciones de After Effects). Detrás, tenue, la
+			// composición entera: lo que se recupera al alargar un extremo recortado.
+			const Layer* l = findLayer(r.layer);
+			if (!l) continue;
+			const bool sel = layers->selected == l->id;
+			const float alpha = l->visible ? 1.0f : 0.35f;
+			dl->AddRectFilled(ImVec2(areaX0, y0), ImVec2(bodyMax.x, y1), rgba(0.15f, 0.15f, 0.17f, 0.9f));
+			const float sx0 = frameToX(l->start), sx1 = frameToX(l->start + sourceDuration(*l));
+			dl->AddRectFilled(ImVec2(sx0, y0 + 4.0f), ImVec2(sx1, y1 - 4.0f), rgba(0.35f, 0.55f, 0.52f, 0.16f), 2.0f);
+			const float bx0 = std::floor(frameToX(l->in)), bx1 = std::max(std::floor(frameToX(l->out + 1)), bx0 + 2.0f);
+			dl->AddRectFilled(ImVec2(bx0, y0 + 3.0f), ImVec2(bx1, y1 - 3.0f),
+				sel ? rgba(0.42f, 0.7f, 0.66f, alpha) : rgba(0.29f, 0.5f, 0.48f, alpha), 3.0f);
+			dl->AddRectFilled(ImVec2(bx0, y0 + 3.0f), ImVec2(std::min(bx0 + 3.0f, bx1), y1 - 3.0f), rgba(1.0f, 1.0f, 1.0f, 0.3f), 2.0f);
+			dl->AddRectFilled(ImVec2(std::max(bx1 - 3.0f, bx0), y0 + 3.0f), ImVec2(bx1, y1 - 3.0f), rgba(1.0f, 1.0f, 1.0f, 0.3f), 2.0f);
+			if (sel) dl->AddRect(ImVec2(bx0, y0 + 3.0f), ImVec2(bx1, y1 - 3.0f), rgba(1.0f, 0.68f, 0.22f), 3.0f, 0, 1.5f);
+			const float tx = std::max(bx0, areaX0) + 6.0f;
+			if (bx1 - tx > 12.0f) {
+				dl->PushClipRect(ImVec2(tx, y0), ImVec2(bx1 - 4.0f, y1), true);
+				const float ty = std::floor(y0 + (rowH - fs) * 0.5f);
+				dl->AddText(ImVec2(tx + 1.0f, ty + 1.0f), rgba(0.0f, 0.0f, 0.0f, 0.5f * alpha), l->name.c_str());
+				dl->AddText(ImVec2(tx, ty), rgba(1.0f, 1.0f, 1.0f, alpha), l->name.c_str());
+				dl->PopClipRect();
+			}
+			continue;
+		}
 		if (r.kind == RowKind::Summary) dl->AddRectFilled(ImVec2(areaX0, y0), ImVec2(bodyMax.x, y1), rgba(0.2f, 0.2f, 0.24f, 0.8f));
 		else if (r.kind == RowKind::Group) dl->AddRectFilled(ImVec2(areaX0, y0), ImVec2(bodyMax.x, y1), rgba(0.17f, 0.18f, 0.21f, 0.8f));
 		else if (i % 2) dl->AddRectFilled(ImVec2(areaX0, y0), ImVec2(bodyMax.x, y1), rgba(1.0f, 1.0f, 1.0f, 0.025f));
@@ -692,10 +907,21 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 	}
 	dl->PopClipRect();
 
+	// Dónde caerá la composición que se está arrastrando.
+	if (dropPreview >= 0) {
+		const float x = std::floor(frameToX(dropPreview)) + 0.5f;
+		dl->AddLine(ImVec2(x, rowsY0), ImVec2(x, bodyMax.y), rgba(1.0f, 0.68f, 0.22f), 2.0f);
+		const std::string tip = "Capa nueva desde el fotograma " + std::to_string(dropPreview);
+		dl->AddText(ImVec2(x + 6.0f, rowsY0 + 4.0f), rgba(1.0f, 0.8f, 0.45f), tip.c_str());
+	}
+
 	if (rows.empty()) {
-		const char* hint = "Sin animación todavía.\n"
-			"En Propiedades, haz clic en el rombo que hay a la izquierda de un parámetro (o pulsa I con el ratón encima):\n"
-			"se crea un keyframe en este fotograma. Ve a otro fotograma, cambia el valor y se crea otro.";
+		const char* hint = layers
+			? "La composición general está vacía.\n"
+			  "Arrastra una composición desde el panel Proyecto hasta aquí (o al visor): se añade como una capa."
+			: "Sin animación todavía.\n"
+			  "En Propiedades, haz clic en el rombo que hay a la izquierda de un parámetro (o pulsa I con el ratón encima):\n"
+			  "se crea un keyframe en este fotograma. Ve a otro fotograma, cambia el valor y se crea otro.";
 		// Ajustado al ancho de la zona de keyframes, para que se lea entero aunque el panel sea estrecho.
 		const float wrap = std::max(bodyMax.x - areaX0 - 16.0f, fs * 6.0f);
 		const ImVec2 ts = ImGui::CalcTextSize(hint, nullptr, false, wrap);
@@ -717,9 +943,9 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 	dl->AddLine(ImVec2(areaX0, bodyMin.y), ImVec2(areaX0, bodyMax.y), rgba(0.0f, 0.0f, 0.0f, 0.6f));
 	{
 		// La pista «(rueda: zoom)» solo si cabe; nunca se mete en la regla.
-		const char* longTitle = "Parámetros animados  (rueda: zoom)";
+		const char* longTitle = layers ? "Capas  (rueda: zoom)" : "Parámetros animados  (rueda: zoom)";
 		const char* title = !rows.empty() && ImGui::CalcTextSize(longTitle).x + 12.0f <= areaX0 - bodyMin.x
-			? longTitle : "Parámetros animados";
+			? longTitle : layers ? "Capas" : "Parámetros animados";
 		dl->PushClipRect(bodyMin, ImVec2(areaX0 - 4.0f, bodyMin.y + rulerH), true);
 		dl->AddText(ImVec2(bodyMin.x + 6.0f, bodyMin.y + (rulerH - fs) * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), title);
 		dl->PopClipRect();
@@ -733,6 +959,24 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 		const float ty = std::floor(y0 + (rowH - fs) * 0.5f);
 		const float cy = std::floor(y0 + rowH * 0.5f);
 		const bool rowHot = hoverRow == &r && !inArea && drag == Drag::None;
+		if (r.kind == RowKind::Layer) {
+			// Ojo, solo y nombre, como las columnas de After Effects.
+			const Layer* l = findLayer(r.layer);
+			if (!l) continue;
+			const bool sel = layers->selected == l->id;
+			dl->AddRectFilled(ImVec2(bodyMin.x, y0), ImVec2(areaX0, y1),
+				sel ? rgba(0.23f, 0.3f, 0.31f) : rowHot ? rgba(0.19f, 0.2f, 0.23f) : rgba(0.155f, 0.155f, 0.17f));
+			drawEye(dl, ImVec2(bodyMin.x + rowH * 0.5f, cy), rowH, l->visible, l->visible ? text : dim);
+			const ImVec2 sc(std::floor(bodyMin.x + rowH * 1.5f), cy);
+			const float sr = std::floor(fs * 0.3f);
+			if (l->solo) dl->AddRectFilled(ImVec2(sc.x - sr, sc.y - sr), ImVec2(sc.x + sr, sc.y + sr), rgba(0.95f, 0.8f, 0.3f), 2.0f);
+			else dl->AddRect(ImVec2(sc.x - sr, sc.y - sr), ImVec2(sc.x + sr, sc.y + sr), dim, 2.0f);
+			const float lx = bodyMin.x + rowH * 2.0f + 4.0f;
+			dl->PushClipRect(ImVec2(lx, y0), ImVec2(areaX0 - 4.0f, y1), true);
+			dl->AddText(ImVec2(lx, ty), l->visible ? text : dim, l->name.c_str());
+			dl->PopClipRect();
+			continue;
+		}
 		if (r.kind == RowKind::Summary) {
 			dl->AddRectFilled(ImVec2(bodyMin.x, y0), ImVec2(areaX0, y1), rgba(0.2f, 0.2f, 0.24f));
 			dl->AddText(ImVec2(bodyMin.x + 6.0f, ty), text, r.label.c_str());
@@ -804,7 +1048,18 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 
 	// Ayudas al pasar el ratón.
 	if (tipReady && drag == Drag::None) {
-		if (!inArea && hoverRow && hoverRow->kind == RowKind::Track) {
+		if (hoverLayer && !inArea) {
+			const float s = rowH;
+			ImGui::SetTooltip("%s", m.x < bodyMin.x + s ? "Ver u ocultar la capa"
+				: m.x < bodyMin.x + s * 2.0f ? "Solo: si alguna capa está en Solo, solo se ven esas"
+				: "Clic: seleccionar · Doble clic: abrir su composición · Clic derecho: menú");
+		} else if (hoverLayer && layerPart == PartBody) {
+			ImGui::SetTooltip("%s: fotogramas %d a %d\nArrastra para moverla · Doble clic: abrir su composición\n"
+				"Ctrl+] / Ctrl+[: subir / bajar · Supr: borrar · Clic derecho: menú",
+				hoverLayer->name.c_str(), hoverLayer->in, hoverLayer->out);
+		} else if (hoverLayer && (layerPart == PartIn || layerPart == PartOut)) {
+			ImGui::SetTooltip("Arrastra para recortar la capa por %s", layerPart == PartIn ? "el principio" : "el final");
+		} else if (!inArea && hoverRow && hoverRow->kind == RowKind::Track) {
 			ImGui::SetTooltip("%s / %s\n%s", host.group(hoverRow->path).c_str(), hoverRow->label.c_str(),
 				m.x < bodyMin.x + gutter ? "Clic: añade o quita el keyframe en este fotograma"
 				                         : "Clic: selecciona sus keyframes (Mayús: añade)");
@@ -823,7 +1078,7 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 }
 
 //--------------------------------------------------------------
-bool TimelineEditor::settingsPopup(Timeline& t, Animation& a, Transport& tr) {
+bool TimelineEditor::settingsPopup(Timeline& t, Animation& a, Transport& tr, const std::function<void(int)>& setFps) {
 	bool changed = false;
 	if (settingsRequested) {
 		ImGui::OpenPopup(kSettingsTitle);
@@ -836,15 +1091,23 @@ bool TimelineEditor::settingsPopup(Timeline& t, Animation& a, Transport& tr) {
 	if (ImGui::BeginCombo("Fotogramas por segundo", current.c_str())) {
 		for (int fps : timelineFpsPresets()) {
 			if (ImGui::Selectable(std::to_string(fps).c_str(), fps == t.fps) && fps != t.fps) {
-				changeFps(t, a, fps, tr.frame);
+				if (setFps) {
+					const double k = double(fps) / double(std::max(t.fps, 1));
+					setFps(fps);
+					tr.frame = int(std::lround(tr.frame * k));
+					message = "Proyecto a " + std::to_string(fps) + " fps (keyframes y capas conservan sus segundos)";
+				} else {
+					changeFps(t, a, fps, tr.frame);
+					message = "Línea de tiempo a " + std::to_string(fps) + " fps (los keyframes conservan sus segundos)";
+				}
 				changed = true;
-				message = "Línea de tiempo a " + std::to_string(fps) + " fps (los keyframes conservan sus segundos)";
 			}
 		}
 		ImGui::EndCombo();
 	}
-	help("Fotogramas de cada segundo de vídeo (25 en Europa, 30 o 60 en pantallas que lo pidan).\n"
-		"Al cambiarlos, los keyframes, la duración y el área de trabajo conservan sus segundos.");
+	help("Fotogramas de cada segundo de vídeo (25 en Europa, 30 o 60 en pantallas que lo pidan). Son los mismos en "
+		"todas las composiciones del proyecto.\n"
+		"Al cambiarlos, los keyframes, la duración, el área de trabajo y las capas conservan sus segundos.");
 
 	int dur = t.duration;
 	if (ImGui::InputInt("Duración (fotogramas)", &dur, 1, std::max(t.fps, 1)) && dur != t.duration) {

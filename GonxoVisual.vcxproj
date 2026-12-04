@@ -98,6 +98,9 @@
   <ItemGroup>
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\ofApp.cpp" />
+    <ClCompile Include="src\ofAppPanels.cpp" />
+    <ClCompile Include="src\ofAppProject.cpp" />
+    <ClCompile Include="src\core\Layer.cpp" />
     <ClCompile Include="src\core\Project.cpp" />
     <ClCompile Include="src\core\Ui.cpp" />
     <ClCompile Include="src\core\WinFiles.cpp" />
@@ -107,6 +110,7 @@
     <ClCompile Include="src\core\nodes\CoreNodes.cpp" />
     <ClCompile Include="src\core\nodes\NodeEditor.cpp" />
     <ClCompile Include="src\core\nodes\NodeGraph.cpp" />
+    <ClCompile Include="src\modules\fluid\CompPlayer.cpp" />
     <ClCompile Include="src\modules\fluid\EmitterEditor.cpp" />
     <ClCompile Include="src\modules\fluid\FluidNodes.cpp" />
     <ClCompile Include="src\modules\fluid\FluidSim.cpp" />
@@ -135,6 +139,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\ofApp.h" />
+    <ClInclude Include="src\ofAppShared.h" />
+    <ClInclude Include="src\core\Layer.h" />
     <ClInclude Include="src\core\Project.h" />
     <ClInclude Include="src\core\Ui.h" />
     <ClInclude Include="src\core\Version.h" />
@@ -145,6 +151,7 @@
     <ClInclude Include="src\core\nodes\CoreNodes.h" />
     <ClInclude Include="src\core\nodes\NodeEditor.h" />
     <ClInclude Include="src\core\nodes\NodeGraph.h" />
+    <ClInclude Include="src\modules\fluid\CompPlayer.h" />
     <ClInclude Include="src\modules\fluid\EmitterEditor.h" />
     <ClInclude Include="src\modules\fluid\FluidNodes.h" />
     <ClInclude Include="src\modules\fluid\FluidSim.h" />

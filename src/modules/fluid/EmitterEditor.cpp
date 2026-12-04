@@ -61,14 +61,14 @@ bool samePlace(const Emitter& x, const Emitter& y) {
 	return x.a == y.a && x.b == y.b && x.angle == y.angle && x.push == y.push;
 }
 
-uint32_t nextSeed(const FluidParams& f) {
+uint32_t nextSeed(const std::vector<Emitter>& list) {
 	uint32_t s = 0;
-	for (const auto& e : f.emitters) s = std::max(s, e.seed);
+	for (const auto& e : list) s = std::max(s, e.seed);
 	return s + 1;
 }
 
-bool nameUsed(const FluidParams& f, const std::string& name) {
-	for (const auto& e : f.emitters) {
+bool nameUsed(const std::vector<Emitter>& list, const std::string& name) {
+	for (const auto& e : list) {
 		if (e.name == name) return true;
 	}
 	return false;
@@ -76,10 +76,10 @@ bool nameUsed(const FluidParams& f, const std::string& name) {
 
 // "Emisor N" con el primer número libre.
 // «Chorro 1», «Chorro 2»...: el primer número libre para ese nombre.
-std::string nextName(const FluidParams& f, const std::string& base) {
+std::string nextName(const std::vector<Emitter>& list, const std::string& base) {
 	for (int n = 1;; ++n) {
 		const std::string name = base + " " + std::to_string(n);
-		if (!nameUsed(f, name)) return name;
+		if (!nameUsed(list, name)) return name;
 	}
 }
 
@@ -123,7 +123,7 @@ bool eyeToggle(const char* id, bool& visible) {
 }
 
 // Nombre para una copia, como Blender: "Emisor 1" -> "Emisor 1.001".
-std::string copyName(const FluidParams& f, std::string base) {
+std::string copyName(const std::vector<Emitter>& list, std::string base) {
 	const size_t dot = base.rfind('.');
 	if (dot != std::string::npos && base.size() - dot == 4
 		&& std::all_of(base.begin() + dot + 1, base.end(), [](char c) { return c >= '0' && c <= '9'; })) {
@@ -132,7 +132,7 @@ std::string copyName(const FluidParams& f, std::string base) {
 	for (int n = 1;; ++n) {
 		char suffix[8];
 		std::snprintf(suffix, sizeof(suffix), ".%03d", n % 1000);
-		if (!nameUsed(f, base + suffix) || n >= 999) return base + suffix;
+		if (!nameUsed(list, base + suffix) || n >= 999) return base + suffix;
 	}
 }
 
@@ -172,10 +172,10 @@ glm::vec2 EmitterEditor::arrowTip(const Emitter& e) const {
 }
 
 //--------------------------------------------------------------
-EmitterEditor::Hit EmitterEditor::hitTest(const FluidParams& f, const glm::vec2& m) const {
+EmitterEditor::Hit EmitterEditor::hitTest(const std::vector<Emitter>& list, const glm::vec2& m) const {
 	auto test = [&](int i) {
-		if (!f.emitters[i].enabled) return Drag::None;
-		const Emitter& e = shown(f.emitters[i]); // donde se dibuja ahora
+		if (!list[i].enabled) return Drag::None;
+		const Emitter& e = shown(list[i]); // donde se dibuja ahora
 		if (glm::distance(m, arrowTip(e)) < 9.0f) return Drag::Arrow;
 		if (e.type == Emitter::Line) {
 			const glm::vec2 pa = toScreen(e.a), pb = toScreen(e.b);
@@ -188,11 +188,11 @@ EmitterEditor::Hit EmitterEditor::hitTest(const FluidParams& f, const glm::vec2&
 		return Drag::None;
 	};
 	// Primero el seleccionado; después los demás, de arriba (último) a abajo.
-	if (hasSelection(f)) {
+	if (hasSelection(list)) {
 		const Drag d = test(selected);
 		if (d != Drag::None) return { selected, d };
 	}
-	for (int i = int(f.emitters.size()) - 1; i >= 0; --i) {
+	for (int i = int(list.size()) - 1; i >= 0; --i) {
 		if (i == selected) continue;
 		const Drag d = test(i);
 		if (d != Drag::None) return { i, d };
@@ -270,11 +270,11 @@ void EmitterEditor::drawEmitter(ImDrawList* dl, const Emitter& e, bool isSelecte
 }
 
 //--------------------------------------------------------------
-bool EmitterEditor::viewer(FluidParams& f, const ImVec2& imageMin, const ImVec2& imageSize, bool hovered, bool showOverlays) {
+bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, const ImVec2& imageSize, bool hovered, bool showOverlays) {
 	viewMin = { imageMin.x, imageMin.y };
 	viewSize = { std::max(imageSize.x, 1.0f), std::max(imageSize.y, 1.0f) };
 	const float aspect = viewSize.x / viewSize.y;
-	if (!hasSelection(f)) {
+	if (!hasSelection(list)) {
 		selected = -1;
 		grabbing = false;
 		drag = Drag::None;
@@ -295,7 +295,7 @@ bool EmitterEditor::viewer(FluidParams& f, const ImVec2& imageMin, const ImVec2&
 
 	// G (mover) en curso: el emisor sigue al ratón. Clic o Intro confirma; clic derecho o Esc cancela.
 	if (grabbing) {
-		Emitter& e = f.emitters[selected];
+		Emitter& e = list[selected];
 		const Emitter before = e;
 		moveBy(e, dragStart, mouseNorm - dragMouse);
 		changed |= !samePlace(before, e);
@@ -314,16 +314,16 @@ bool EmitterEditor::viewer(FluidParams& f, const ImVec2& imageMin, const ImVec2&
 	// Clic: seleccionar (o deseleccionar en vacío) y empezar a arrastrar la parte tocada.
 	if (activated && !clickUsed && !grabbing) {
 		renaming = -1;
-		const Hit h = showOverlays ? hitTest(f, mouse) : Hit {};
+		const Hit h = showOverlays ? hitTest(list, mouse) : Hit {};
 		selected = h.index;
 		drag = h.part;
 		if (h.index >= 0) {
-			dragStart = f.emitters[h.index];
+			dragStart = list[h.index];
 			dragMouse = mouseNorm;
 		}
 	}
-	if (active && drag != Drag::None && hasSelection(f) && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f)) {
-		Emitter& e = f.emitters[selected];
+	if (active && drag != Drag::None && hasSelection(list) && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f)) {
+		Emitter& e = list[selected];
 		const Emitter before = e;
 		switch (drag) {
 		case Drag::Body:
@@ -361,31 +361,31 @@ bool EmitterEditor::viewer(FluidParams& f, const ImVec2& imageMin, const ImVec2&
 			addPos = clamp01(mouseNorm);
 			ImGui::OpenPopup("anadir_emisor");
 		} else if (ImGui::IsKeyChordPressed(ImGuiKey_G)) {
-			startGrab(f, mouseNorm);
+			startGrab(list, mouseNorm);
 		} else if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_D)) {
-			if (duplicateSelected(f)) {
+			if (duplicateSelected(list)) {
 				changed = true;
-				startGrab(f, mouseNorm);
+				startGrab(list, mouseNorm);
 			}
 		} else if (ImGui::IsKeyChordPressed(ImGuiKey_X) || ImGui::IsKeyChordPressed(ImGuiKey_Delete)) {
-			changed |= deleteSelected(f);
+			changed |= deleteSelected(list);
 		} else if (ImGui::IsKeyChordPressed(ImGuiKey_H)) {
-			changed |= hideSelected(f);
+			changed |= hideSelected(list);
 		} else if (ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_H)) {
-			changed |= revealAll(f);
+			changed |= revealAll(list);
 		}
 	}
 	if (ImGui::BeginPopup("anadir_emisor")) {
 		ImGui::TextDisabled("Añadir");
 		ImGui::Separator();
-		changed |= addMenuItems(f, addPos, aspect);
+		changed |= addMenuItems(list, addPos, aspect);
 		ImGui::EndPopup();
 	}
 
 	// Gizmos (ocultos con «Overlays»). Nunca salen en la exportación: se dibujan solo en la interfaz.
 	Hit hot;
 	if (showOverlays && canvasHovered && !active && !grabbing) {
-		hot = hitTest(f, mouse);
+		hot = hitTest(list, mouse);
 		if (hot.index >= 0) ImGui::SetMouseCursor(hot.part == Drag::Arrow ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeAll);
 	}
 	if (showOverlays) {
@@ -394,17 +394,17 @@ bool EmitterEditor::viewer(FluidParams& f, const ImVec2& imageMin, const ImVec2&
 		dl->PushClipRect(imageMin, imageMax, true);
 		// Atenuados: los que no sueltan líquido (otro está en Solo, o su nodo no está conectado al Fluido).
 		bool anySolo = false, anyVisible = false;
-		for (const auto& e : f.emitters) {
+		for (const auto& e : list) {
 			anySolo |= e.enabled && connected(e) && e.solo;
 			anyVisible |= e.enabled;
 		}
-		for (int i = 0; i < int(f.emitters.size()); ++i) {
-			const Emitter& e = f.emitters[i];
+		for (int i = 0; i < int(list.size()); ++i) {
+			const Emitter& e = list[i];
 			if (i == selected || !e.enabled) continue;
 			drawEmitter(dl, shown(e), false, hot.index == i, (anySolo && !e.solo) || !connected(e));
 		}
-		if (hasSelection(f) && f.emitters[selected].enabled) {
-			const Emitter& e = f.emitters[selected];
+		if (hasSelection(list) && list[selected].enabled) {
+			const Emitter& e = list[selected];
 			drawEmitter(dl, shown(e), true, false, (anySolo && !e.solo) || !connected(e));
 		}
 		if (!anyVisible) {
@@ -420,18 +420,18 @@ bool EmitterEditor::viewer(FluidParams& f, const ImVec2& imageMin, const ImVec2&
 }
 
 //--------------------------------------------------------------
-void EmitterEditor::startGrab(FluidParams& f, const glm::vec2& mouseNorm) {
-	if (!hasSelection(f) || !f.emitters[selected].enabled) return;
+void EmitterEditor::startGrab(std::vector<Emitter>& list, const glm::vec2& mouseNorm) {
+	if (!hasSelection(list) || !list[selected].enabled) return;
 	grabbing = true;
-	dragStart = f.emitters[selected];
+	dragStart = list[selected];
 	dragMouse = mouseNorm;
 }
 
-bool EmitterEditor::addMenuItems(FluidParams& f, glm::vec2 pos, float aspect) {
+bool EmitterEditor::addMenuItems(std::vector<Emitter>& list, glm::vec2 pos, float aspect) {
 	bool changed = false;
 	ImGui::TextDisabled("Emisor");
 	for (const auto& k : emitterAddKinds()) {
-		if (ImGui::MenuItem(k.label)) changed |= add(f, k.mode, k.shape, pos, aspect);
+		if (ImGui::MenuItem(k.label)) changed |= add(list, k.mode, k.shape, pos, aspect, defaultAngle);
 		if (ImGui::BeginItemTooltip()) {
 			ImGui::TextUnformatted(k.help);
 			ImGui::EndTooltip();
@@ -440,28 +440,28 @@ bool EmitterEditor::addMenuItems(FluidParams& f, glm::vec2 pos, float aspect) {
 	return changed;
 }
 
-bool EmitterEditor::add(FluidParams& f, int mode, int shape, glm::vec2 pos, float aspect) {
-	Emitter e = makeEmitterOfMode(mode, shape, pos, f.gravityAngle, aspect, nextSeed(f));
-	e.name = nextName(f, emitterModeBaseName(mode));
-	f.emitters.push_back(e);
-	selected = int(f.emitters.size()) - 1;
+bool EmitterEditor::add(std::vector<Emitter>& list, int mode, int shape, glm::vec2 pos, float aspect, float angle) {
+	Emitter e = makeEmitterOfMode(mode, shape, pos, angle, aspect, nextSeed(list));
+	e.name = nextName(list, emitterModeBaseName(mode));
+	list.push_back(e);
+	selected = int(list.size()) - 1;
 	renaming = -1;
 	return true;
 }
 
-bool EmitterEditor::duplicateSelected(FluidParams& f) {
-	if (!hasSelection(f)) return false;
-	return duplicate(f, f.emitters[selected].seed) != 0;
+bool EmitterEditor::duplicateSelected(std::vector<Emitter>& list) {
+	if (!hasSelection(list)) return false;
+	return duplicate(list, list[selected].seed) != 0;
 }
 
-bool EmitterEditor::deleteSelected(FluidParams& f) {
-	if (!hasSelection(f)) return false;
-	return remove(f, f.emitters[selected].seed);
+bool EmitterEditor::deleteSelected(std::vector<Emitter>& list) {
+	if (!hasSelection(list)) return false;
+	return remove(list, list[selected].seed);
 }
 
-void EmitterEditor::select(const FluidParams& f, uint32_t seed) {
-	for (int i = 0; i < int(f.emitters.size()); ++i) {
-		if (f.emitters[i].seed == seed && i != selected) {
+void EmitterEditor::select(const std::vector<Emitter>& list, uint32_t seed) {
+	for (int i = 0; i < int(list.size()); ++i) {
+		if (list[i].seed == seed && i != selected) {
 			selected = i;
 			grabbing = false;
 			drag = Drag::None;
@@ -470,10 +470,10 @@ void EmitterEditor::select(const FluidParams& f, uint32_t seed) {
 	}
 }
 
-bool EmitterEditor::remove(FluidParams& f, uint32_t seed) {
-	for (int i = 0; i < int(f.emitters.size()); ++i) {
-		if (f.emitters[i].seed != seed) continue;
-		f.emitters.erase(f.emitters.begin() + i);
+bool EmitterEditor::remove(std::vector<Emitter>& list, uint32_t seed) {
+	for (int i = 0; i < int(list.size()); ++i) {
+		if (list[i].seed != seed) continue;
+		list.erase(list.begin() + i);
 		if (selected == i) selected = -1;
 		else if (selected > i) --selected;
 		grabbing = false;
@@ -484,15 +484,15 @@ bool EmitterEditor::remove(FluidParams& f, uint32_t seed) {
 	return false;
 }
 
-uint32_t EmitterEditor::duplicate(FluidParams& f, uint32_t seed) {
-	for (const auto& src : f.emitters) {
+uint32_t EmitterEditor::duplicate(std::vector<Emitter>& list, uint32_t seed) {
+	for (const auto& src : list) {
 		if (src.seed != seed) continue;
 		Emitter e = src;
-		e.name = copyName(f, e.name);
-		e.seed = nextSeed(f);
+		e.name = copyName(list, e.name);
+		e.seed = nextSeed(list);
 		e.enabled = true;
-		f.emitters.push_back(e);
-		selected = int(f.emitters.size()) - 1;
+		list.push_back(e);
+		selected = int(list.size()) - 1;
 		renaming = -1;
 		return e.seed;
 	}
@@ -509,19 +509,19 @@ bool EmitterEditor::connected(const Emitter& e) const {
 }
 
 bool EmitterEditor::driven(const Emitter& e, const char* key) const {
-	return drive && drive->isDriven(e.seed, key);
+	return drive && drive->emitterIsDriven(e.seed, key);
 }
 
-bool EmitterEditor::hideSelected(FluidParams& f) {
-	if (!hasSelection(f) || !f.emitters[selected].enabled) return false;
-	f.emitters[selected].enabled = false;
+bool EmitterEditor::hideSelected(std::vector<Emitter>& list) {
+	if (!hasSelection(list) || !list[selected].enabled) return false;
+	list[selected].enabled = false;
 	selected = -1;
 	return true;
 }
 
-bool EmitterEditor::revealAll(FluidParams& f) {
+bool EmitterEditor::revealAll(std::vector<Emitter>& list) {
 	bool changed = false;
-	for (auto& e : f.emitters) {
+	for (auto& e : list) {
 		if (!e.enabled) {
 			e.enabled = true;
 			changed = true;
@@ -530,8 +530,8 @@ bool EmitterEditor::revealAll(FluidParams& f) {
 	return changed;
 }
 
-void EmitterEditor::reset(const FluidParams& f) {
-	if (!hasSelection(f)) selected = -1;
+void EmitterEditor::reset(const std::vector<Emitter>& list) {
+	if (!hasSelection(list)) selected = -1;
 	grabbing = false;
 	drag = Drag::None;
 	renaming = -1;
@@ -601,15 +601,15 @@ bool angleDial(const char* label, float& degrees, const char* helpText) {
 }
 
 //--------------------------------------------------------------
-bool EmitterEditor::panel(FluidParams& f, float aspect) {
+bool EmitterEditor::panel(std::vector<Emitter>& list, float aspect) {
 	bool changed = false;
-	if (!hasSelection(f)) selected = -1;
-	if (renaming >= int(f.emitters.size())) renaming = -1;
+	if (!hasSelection(list)) selected = -1;
+	if (renaming >= int(list.size())) renaming = -1;
 
 	// Lista de emisores, como el Outliner: nombre (doble clic para renombrar), ojo y solo.
 	const float row = ImGui::GetFrameHeight();
 	const float rowH = row + ImGui::GetStyle().CellPadding.y * 2.0f;
-	const int rows = std::clamp(int(f.emitters.size()), 3, 8);
+	const int rows = std::clamp(int(list.size()), 3, 8);
 	const ImGuiTableFlags flags = ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY;
 	if (ImGui::BeginTable("lista_emisores", 3, flags, ImVec2(0.0f, rowH * (rows + 1) + 6.0f))) {
 		ImGui::TableSetupScrollFreeze(0, 1);
@@ -617,8 +617,8 @@ bool EmitterEditor::panel(FluidParams& f, float aspect) {
 		ImGui::TableSetupColumn("Ver", ImGuiTableColumnFlags_WidthFixed, row);
 		ImGui::TableSetupColumn("Solo", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableHeadersRow();
-		for (int i = 0; i < int(f.emitters.size()); ++i) {
-			Emitter& e = f.emitters[i];
+		for (int i = 0; i < int(list.size()); ++i) {
+			Emitter& e = list[i];
 			ImGui::PushID(int(e.seed));
 			ImGui::TableNextRow();
 			ImGui::TableSetColumnIndex(0);
@@ -638,7 +638,8 @@ bool EmitterEditor::panel(FluidParams& f, float aspect) {
 				}
 			} else {
 				if (!e.enabled) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-				const std::string label = std::string(e.type == Emitter::Line ? "/  " : "o  ") + e.name + (connected(e) ? "" : "  (sin conectar)");
+				const std::string note = connected(e) ? (listNote ? listNote(e) : std::string()) : std::string("  (sin conectar)");
+				const std::string label = std::string(e.type == Emitter::Line ? "/  " : "o  ") + e.name + note;
 				if (ImGui::Selectable(label.c_str(), selected == i, ImGuiSelectableFlags_AllowDoubleClick)) {
 					selected = i;
 					grabbing = false;
@@ -649,7 +650,8 @@ bool EmitterEditor::panel(FluidParams& f, float aspect) {
 				}
 				if (!e.enabled) ImGui::PopStyleColor();
 				tooltip(connected(e) ? "Clic: seleccionar · Doble clic: cambiar el nombre"
-				                  : "Su nodo no está conectado a Fluido › Emisores (panel Nodos): no suelta líquido.");
+				                  : "No va a ningún Fluido: no suelta líquido. Elige su Fluido en sus propiedades "
+				                    "(o conecta su nodo a Fluido › Emisores en el panel Nodos).");
 			}
 			ImGui::TableSetColumnIndex(1);
 			if (eyeToggle("##ver", e.enabled)) {
@@ -669,27 +671,27 @@ bool EmitterEditor::panel(FluidParams& f, float aspect) {
 	if (ImGui::Button("+ Añadir", ImVec2(bw, 0))) ImGui::OpenPopup("anadir_emisor");
 	tooltip("Añadir un emisor en el centro: Gotas, Chorro continuo, Disparos o Disparo único (en el visor: Mayús+A)");
 	if (ImGui::BeginPopup("anadir_emisor")) {
-		changed |= addMenuItems(f, { 0.5f, 0.5f }, aspect);
+		changed |= addMenuItems(list, { 0.5f, 0.5f }, aspect);
 		ImGui::EndPopup();
 	}
 	ImGui::SameLine();
-	ImGui::BeginDisabled(!hasSelection(f));
-	if (ImGui::Button("Duplicar", ImVec2(bw, 0))) changed |= duplicateSelected(f);
+	ImGui::BeginDisabled(!hasSelection(list));
+	if (ImGui::Button("Duplicar", ImVec2(bw, 0))) changed |= duplicateSelected(list);
 	tooltip("Duplicar el emisor seleccionado (en el visor: Mayús+D)");
 	ImGui::SameLine();
-	if (ImGui::Button("Borrar", ImVec2(bw, 0))) changed |= deleteSelected(f);
+	if (ImGui::Button("Borrar", ImVec2(bw, 0))) changed |= deleteSelected(list);
 	tooltip("Borrar el emisor seleccionado (en el visor: X o Supr)");
 	ImGui::EndDisabled();
 
-	if (!hasSelection(f)) {
+	if (!hasSelection(list)) {
 		ImGui::Spacing();
-		ImGui::TextDisabled(f.emitters.empty() ? "No hay emisores. Pon el ratón en el visor y pulsa Mayús+A."
+		ImGui::TextDisabled(list.empty() ? "No hay emisores. Pon el ratón en el visor y pulsa Mayús+A."
 		                                       : "Selecciona un emisor en el visor o en la lista.");
 		return changed;
 	}
 	ImGui::Spacing();
-	ImGui::SeparatorText(f.emitters[selected].name.c_str());
-	changed |= emitterProperties(f.emitters[selected], aspect);
+	ImGui::SeparatorText(list[selected].name.c_str());
+	changed |= emitterProperties(list[selected], aspect);
 	return changed;
 }
 
@@ -725,6 +727,7 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 			"Disparo único: un solo golpe de líquido, en su Momento, con su Fuerza y su Duración.\n"
 			"Cambiar el tipo conserva la posición, el color, los keyframes y los cables.");
 	}
+	if (fluidPicker) changed |= fluidPicker(e);
 
 	int type = e.type;
 	const char* types[] = { "Punto", "Línea" };
@@ -915,7 +918,8 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		changed |= colorEdit("Color", e.color);
 	}
 	animEnd();
-	help("Color de las gotas. Se nota en los estilos que tiñen cada gota (Iridiscente, Perla, Tinta luminosa). "
+	help("Color del líquido que suelta este emisor, en todos los estilos: el estilo del Fluido solo cambia la textura "
+		"(metal, miel, tinta...), nunca el color.\n"
 		"Con «Al azar» o «Rueda» cambia el tono, pero se mantienen la saturación y el brillo de este color.");
 	const char* colorModes[] = { "Fijo", "Al azar", "Rueda" };
 	changed |= ImGui::Combo("Modo de color", &e.colorMode, colorModes, 3);

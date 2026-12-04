@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Animation.h"
+#include "core/Layer.h"
 #include "imgui.h"
 
+#include <functional>
 #include <set>
 #include <string>
 #include <utility>
@@ -21,10 +23,24 @@ public:
 		bool calculating = false; // la simulación aún no ha llegado a este fotograma
 	};
 
-	// Dibuja el panel dentro de la ventana actual. true si cambió el proyecto (ajustes o keyframes).
-	bool draw(Timeline& t, Animation& a, AnimHost& host, Transport& tr);
+	// Capas de la composición general, como las de After Effects: una barra por capa (arrastrar = mover; los
+	// extremos = recortar), con ojo y solo a la izquierda. Lo que el panel pide a ofApp sale en los campos «sale».
+	struct Layers {
+		std::vector<Layer>* list = nullptr;
+		std::function<int(uint32_t comp)> duration;   // fotogramas de cada composición
+		uint32_t selected = 0;      // capa seleccionada (entra y sale)
+		uint32_t openComp = 0;      // sale: abrir esta composición (doble clic en una capa)
+		uint32_t dropComp = 0;      // sale: composición soltada en el panel (desde Proyecto)...
+		int dropFrame = 0;          // ...y el fotograma donde empieza
+		uint32_t deleteLayer = 0;   // sale: borrar esta capa (Supr o el menú)
+	};
+
+	// Dibuja el panel dentro de la ventana actual. true si cambió el proyecto (ajustes, keyframes o capas).
+	// layers: solo en la composición general.
+	bool draw(Timeline& t, Animation& a, AnimHost& host, Transport& tr, Layers* layers = nullptr);
 	// Ventana «Ajustes de la línea de tiempo» (Ctrl+K). Se llama cada fotograma, fuera del panel.
-	bool settingsPopup(Timeline& t, Animation& a, Transport& tr);
+	// setFps: si se da, cambia los fps de todo el proyecto (en vez de solo los de esta línea de tiempo).
+	bool settingsPopup(Timeline& t, Animation& a, Transport& tr, const std::function<void(int)>& setFps = nullptr);
 	void openSettings() { settingsRequested = true; }
 
 	bool busy() const { return drag != Drag::None; }
@@ -36,10 +52,11 @@ public:
 	static void changeFps(Timeline& t, Animation& a, int fps, int& frame);
 
 private:
-	enum class Drag { None, Scrub, WorkStart, WorkEnd, WorkBar, Keys, Box, Pan };
-	enum class RowKind { Summary, Group, Track };
+	enum class Drag { None, Scrub, WorkStart, WorkEnd, WorkBar, Keys, Box, Pan, LayerMove, LayerIn, LayerOut };
+	enum class RowKind { Layer, Summary, Group, Track };
 	struct Row {
 		RowKind kind = RowKind::Track;
+		uint32_t layer = 0;             // solo en las filas de capa
 		std::string group;              // "fluid", "emitter.3"
 		std::string path;               // solo en las pistas
 		std::string label;
@@ -68,6 +85,7 @@ private:
 	float dragX = 0.0f;
 	ImVec2 boxStart { 0.0f, 0.0f };
 	int workDragStart = 0, workDragEnd = 0;
+	Layer dragLayer;               // la capa al empezar a moverla o recortarla
 
 	double viewStart = 0.0;        // fotograma en el borde izquierdo
 	double pxPerFrame = 0.0;       // 0 = encuadrar la próxima vez

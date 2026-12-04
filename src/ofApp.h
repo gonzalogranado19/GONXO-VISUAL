@@ -5,15 +5,23 @@
 #include "core/Project.h"
 #include "core/anim/TimelineEditor.h"
 #include "core/nodes/NodeEditor.h"
+#include "modules/fluid/CompPlayer.h"
 #include "modules/fluid/EmitterEditor.h"
 #include "modules/fluid/FluidNodes.h"
 #include "modules/fluid/FluidSim.h"
 
 #include <deque>
+#include <functional>
 #include <future>
 #include <map>
+#include <memory>
 #include <string>
+#include <vector>
 
+// La ventana de GonxoVisual. Repartida en tres archivos:
+//   ofApp.cpp         arranque, tiempo, simulación, visor, nodos, línea de tiempo, menús y paneles
+//   ofAppPanels.cpp   paneles Propiedades, Proyecto e Información
+//   ofAppProject.cpp  proyecto (nuevo, abrir, guardar), composiciones, deshacer y exportar
 class ofApp : public ofBaseApp {
 public:
 	void setup() override;
@@ -27,7 +35,11 @@ private:
 	void drawMenuBar();
 	void drawViewer();
 	void drawProperties();
+	void drawCompProperties(gv::Composition& c, bool& changed);   // composición de nodos abierta
+	void drawGeneralProperties(bool& changed);                     // composición general abierta
+	void drawCommonSections(bool& changed);                        // Salida, Exportar y Simulación
 	void drawExportSection();
+	void drawProject();
 	void drawInfo();
 	void drawNodes();
 	void drawTimeline();
@@ -40,39 +52,74 @@ private:
 	void toggleMaximize(const char* name);
 	void dockNodesPanel(ImGuiID dockspace);
 	void dockTimelinePanel(ImGuiID dockspace);
+	void dockProjectPanel(ImGuiID dockspace);
 	void globalShortcuts();
+
+	// Composiciones. openComp: la que se ve y se edita (0 = la composición general). Cada una tiene su cabezal.
+	gv::Composition* openedComp();
+	bool generalOpen() const { return openComp == 0; }
+	std::string openName() const;
+	gv::Timeline& timeline();           // la de lo abierto
+	gv::Animation& animation();
+	std::unique_ptr<gv::AnimHost> makeAnimHost();
+	void openComposition(uint32_t id);  // 0 = la general
+	// Lo que cambia la lista de composiciones o el proyecto entero (deshacer, abrir...) se hace al principio del
+	// fotograma siguiente: así nada de la interfaz se queda apuntando a una composición que ya no está.
+	void later(std::function<void()> action) { deferred.push_back(std::move(action)); }
+	void runDeferred();
+	// Mantiene el proyecto en orden tras cada edición: nodos de los emisores nuevos, keyframes de lo borrado,
+	// capas dentro de su composición. true si cambió algo.
+	bool tidyProject();
+	void addLayer(uint32_t comp, int start);   // capa nueva en la composición general
+	void fluidPicker();                        // prepara el selector «Fluido» de los emisores
 
 	// Nodos: se evalúan una vez por fotograma; el visor y los gizmos usan el resultado (drive).
 	void evaluateNodes();
 	gv::EvalContext evalContext() const;
-	void renderOutput(ofFbo& target, const gv::FluidDrive& d, const glm::vec4& view = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
 
 	// Línea de tiempo. La simulación avanza fotograma a fotograma con pasos fijos: el mismo fotograma sale
 	// siempre igual (en el visor, al volver a él y al exportar).
 	void applyAnimationNow();          // pone en el proyecto los valores animados del fotograma actual
 	void autoKey();                    // cambiar a mano un parámetro animado crea o actualiza su keyframe
-	gv::FluidDrive driveAt(double frame) const; // parámetros en un instante (animación + nodos)
-	void simulateFrame(int f);         // avanza la simulación del fotograma f al f + 1
+	gv::CompPlayer& compPlayer(uint32_t comp);
+	gv::CompPlayer& layerPlayer(uint32_t layer);
+	void prunePlayers();               // quita las simulaciones de composiciones y capas que ya no están
+	void resetPlayers();               // todo vuelve al fotograma 0
+	// Capas de la composición general que se ven en el fotograma f, de abajo arriba.
+	std::vector<const gv::Layer*> activeLayers(const gv::GeneralComp& g, int f) const;
+	// Un paso de simulación hacia el fotograma f de lo abierto. true si ya está todo calculado hasta f.
+	bool stepTowards(int f);
+	bool upToDate(int f);
 	void stepSimulation(double budgetMs);
+	// Lo abierto en el fotograma f, en target (con su fondo). view: parte de la imagen (zoom del visor).
+	void renderFrame(ofFbo& target, gv::Compositor& comp, int f, const glm::vec4& view);
 	void advanceFrame();               // reproducción: siguiente fotograma (o vuelta al inicio)
 	void goToFrame(int f);
 	void togglePlay();
 	void applyTransport(const gv::TimelineEditor::Transport& tr);
-	gv::TimelineEditor::Transport transport() const;
-	bool calculating() const { return simFrame != frame; }
+	gv::TimelineEditor::Transport transport();
+	bool calculating() { return !upToDate(frame); }
 
 	// Acciones
 	void newProject(bool inkShotsExample = false); // true = desde el ejemplo «Tinta y disparos»
 	void openProject();
 	void saveProject(bool saveAs);
+	void afterProjectChange(const std::string& path); // tras abrir o crear un proyecto
+	void newComposition(bool inkShotsExample);
+	void importComposition();
+	void saveCompositionAs(uint32_t id);
+	void duplicateComposition(uint32_t id);
+	void deleteComposition(uint32_t id);
+	void changeFps(int fps);
 	void applyOutputSize();
 	void resetSimulation();
+	void newVariation();
 	void setStatus(const std::string& text, bool isError = false);
 	void updateTitle();
 	void markChanged();
 	float outputAspect() const;
 
-	// Exportar: secuencia PNG (o un fotograma) recalculando la simulación desde el fotograma 0.
+	// Exportar: secuencia PNG (o un fotograma) de lo abierto, recalculando la simulación desde el fotograma 0.
 	void startExport(bool sequence);
 	void exportStep();
 	void finishExport();
@@ -87,22 +134,32 @@ private:
 	void clearUndo();
 
 	ofxImGui::Gui gui;
-	gv::FluidSim fluid;
 	gv::ProjectData project;
 	gv::EmitterEditor emitters;
 	gv::NodeRegistry nodeTypes;
 	gv::NodeEditor nodeEditor;
 	gv::TimelineEditor timelineEditor;
-	gv::FluidDrive drive;       // valores del fotograma actual (con la animación y lo que mueven los nodos)
+	gv::CompDrive drive;        // la composición abierta en el fotograma actual (animación + nodos)
+	uint32_t openComp = 1;      // 0 = composición general
+	uint32_t activeFluid = 1;   // el Fluido que se edita en Propiedades
+	uint32_t selectedLayer = 0; // capa seleccionada en la composición general
+	std::map<uint32_t, int> compFrames; // cabezal de cada composición (0 = la general) mientras no está abierta
+	std::map<uint32_t, std::unique_ptr<gv::CompPlayer>> compPlayers;  // por composición
+	std::map<uint32_t, std::unique_ptr<gv::CompPlayer>> layerPlayers; // por capa de la composición general
+	gv::Compositor viewCompositor, exportCompositor;
+	std::vector<std::function<void()>> deferred;
+	uint32_t projectSelected = 0; // panel Proyecto: composición seleccionada (doble clic la abre)
+	uint32_t renamingComp = 0;  // panel Proyecto: composición a la que se cambia el nombre
+	bool renameFocus = false;
 	bool nodesDocked = false;   // el panel Nodos ya tiene sitio en la distribución
 	bool timelineDocked = false;
+	bool projectDocked = false;
 	ofFbo preview;
 	glm::ivec2 viewerSize { 0, 0 };
 	bool showOverlays = true;
 
 	// Tiempo
-	int frame = 0;              // fotograma actual (cabezal)
-	int simFrame = 0;           // fotograma que tiene calculado la simulación
+	int frame = 0;              // fotograma actual (cabezal) de lo abierto
 	bool playing = true;
 	double playClock = 0.0;     // tiempo real acumulado para el siguiente fotograma
 	std::map<std::string, gv::NodeValue> applied; // valores animados puestos en este fotograma
@@ -117,6 +174,7 @@ private:
 	struct ExportJob {
 		bool active = false;
 		bool sequence = true;
+		uint32_t comp = 0;        // lo que se exporta (0 = composición general)
 		int first = 0, last = 0;  // fotogramas que se guardan
 		int next = 0;             // siguiente fotograma que se guarda
 		int restoreFrame = 0;

@@ -1,28 +1,22 @@
 #include "ofApp.h"
+#include "ofAppShared.h"
 #include "core/Ui.h"
 #include "core/Version.h"
 #include "core/WinFiles.h"
 #include "core/anim/AnimUi.h"
 #include "core/nodes/CoreNodes.h"
 #include "imgui_internal.h"
-#include "imgui_stdlib.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <thread>
+
+using namespace gvapp;
+using gv::help;
+using gv::tooltip;
 
 namespace {
-
-const char* kViewer = "Visor";
-const char* kNodes = "Nodos";
-const char* kProps = "Propiedades";
-const char* kInfo = "Información";
-const char* kTimeline = "Línea de tiempo";
-const char* kExporting = "Exportando###exportando";
-const char* const kPanels[] = { kViewer, kNodes, kProps, kTimeline, kInfo };
 
 // Panel que hay bajo el ratón (o nullptr). Sube desde la ventana bajo el ratón (puede ser una hija del panel).
 const char* hoveredPanel() {
@@ -32,51 +26,6 @@ const char* hoveredPanel() {
 		}
 	}
 	return nullptr;
-}
-
-using gv::help;
-using gv::tooltip;
-
-struct OutputPreset {
-	const char* label;
-	int w, h;
-};
-const OutputPreset kOutputPresets[] = {
-	{ "1920 x 1080 (Full HD)", 1920, 1080 },
-	{ "1080 x 1920 (vertical)", 1080, 1920 },
-	{ "3840 x 2160 (4K)", 3840, 2160 },
-	{ "6144 x 3456 (6K 16:9)", 6144, 3456 },
-	{ "5760 x 1080 (3 x Full HD)", 5760, 1080 },
-};
-
-// Sangría de una sección de Propiedades: deja el hueco de los rombos de keyframe.
-struct Gutter {
-	Gutter() { ImGui::Indent(gv::animGutter()); }
-	~Gutter() { ImGui::Unindent(gv::animGutter()); }
-};
-
-// Nombre de archivo válido en Windows (sin \ / : * ? " < > |).
-std::string safeName(std::string s) {
-	for (char& c : s) {
-		if (std::strchr("<>:\"/\\|?*", c) || static_cast<unsigned char>(c) < 32) c = '_';
-	}
-	while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
-	while (!s.empty() && s.front() == ' ') s.erase(s.begin());
-	return s.empty() ? std::string("gonxo") : s;
-}
-
-bool sameValue(const gv::NodeValue& a, const gv::NodeValue& b) {
-	for (int i = 0; i < 3; ++i) {
-		if (std::abs(a[i] - b[i]) > 1e-6f * std::max(1.0f, std::abs(a[i]))) return false;
-	}
-	return true;
-}
-
-// nombre_0012.png dentro de la carpeta (rutas UTF-8).
-std::string frameFile(const std::string& folder, const std::string& name, int f) {
-	char num[16];
-	std::snprintf(num, sizeof(num), "_%04d.png", f);
-	return gv::pathUtf8(gv::utf8Path(folder) / gv::utf8Path(name + num));
 }
 
 }
@@ -99,25 +48,22 @@ void ofApp::setup() {
 	// Tipos de nodo: los de control (núcleo) y los del módulo de fluidos.
 	nodeTypes.add(gv::coreNodeTypes());
 	nodeTypes.add(gv::fluidNodeTypes());
-	gv::syncFluidGraph(project.graph, project.fluid);
 	emitters.setDrive(&drive);
+	fluidPicker();
 
 	pendingW = project.outputWidth;
 	pendingH = project.outputHeight;
-	if (!fluid.setup(project.outputWidth, project.outputHeight, project.fluid.quality)) {
-		setStatus(fluid.lastError(), true);
-	}
-	fluid.reset(project.fluid.seed);
-	frame = simFrame = 0;
+	openComp = project.comps.front().id;
+	activeFluid = project.comps.front().fluids.front().id;
+	frame = 0;
 	applyAnimationNow();
 	evaluateNodes();
 	clearUndo();
 	lastFrameMs = ofGetElapsedTimeMillis();
 	updateTitle();
 	setStatus("Listo. En el visor: Mayús+A añadir emisor · G mover · X borrar · Ctrl+Z deshacer");
-	setStatus("Panel Nodos: Mayús+A añade un Oscilador u otro nodo; arrastra de un conector a otro para conectarlos");
-	setStatus("Línea de tiempo: Espacio reproduce o para · Izquierda/Derecha fotograma a fotograma · "
-		"rombo (o I) junto a un parámetro: keyframe · Ctrl+F12 exporta la secuencia PNG");
+	setStatus("Panel Nodos: Mayús+A añade un Oscilador, otro Fluido u otro nodo; arrastra de un conector a otro para conectarlos");
+	setStatus("Panel Proyecto: arrastra una composición a la línea de tiempo de la composición general para usarla como capa");
 }
 
 //--------------------------------------------------------------
@@ -133,7 +79,7 @@ void ofApp::update() {
 	// nunca se salta fotogramas (así se ve lo mismo que en la exportación).
 	if (playing && !calculating()) {
 		playClock += dt;
-		const double step = 1.0 / std::max(project.timeline.fps, 1);
+		const double step = 1.0 / std::max(project.fps(), 1);
 		if (playClock >= step) {
 			playClock = std::min(playClock - step, step);
 			advanceFrame();
@@ -144,47 +90,249 @@ void ofApp::update() {
 	stepSimulation(25.0);
 }
 
-// Parámetros en un instante: los del proyecto con la animación de ese momento y lo que mueven los nodos.
-gv::FluidDrive ofApp::driveAt(double f) const {
-	gv::FluidParams p = project.fluid;
-	gv::FluidAnimHost host(p);
-	gv::applyAnimation(project.animation, host, f);
-	gv::EvalContext ctx;
-	ctx.time = float(f / std::max(project.timeline.fps, 1));
-	ctx.seed = project.fluid.seed;
-	return gv::evaluateFluid(project.graph, nodeTypes, p, ctx);
+//--------------------------------------------------------------
+// Composiciones
+
+gv::Composition* ofApp::openedComp() {
+	return generalOpen() ? nullptr : project.comp(openComp);
 }
 
-// Del fotograma f al f + 1, en subpasos de 1/60 s como mucho. Cada subpaso usa la animación y los nodos de
-// su instante: el mismo fotograma sale siempre igual.
-void ofApp::simulateFrame(int f) {
-	const int fps = std::max(project.timeline.fps, 1);
-	const int n = std::max(1, int(std::ceil(60.0 / fps)));
-	const float dt = 1.0f / float(fps * n);
-	for (int k = 0; k < n; ++k) {
-		const gv::FluidDrive d = driveAt(f + double(k) / n);
-		fluid.update(dt * d.live.speed, d.live);
+std::string ofApp::openName() const {
+	return openComp == 0 ? std::string("Composición general") : project.compName(openComp);
+}
+
+gv::Timeline& ofApp::timeline() {
+	gv::Composition* c = openedComp();
+	return c ? c->timeline : project.general.timeline;
+}
+
+gv::Animation& ofApp::animation() {
+	gv::Composition* c = openedComp();
+	return c ? c->animation : project.general.animation;
+}
+
+std::unique_ptr<gv::AnimHost> ofApp::makeAnimHost() {
+	if (gv::Composition* c = openedComp()) return std::make_unique<gv::CompAnimHost>(*c);
+	return std::make_unique<gv::GeneralAnimHost>(project.general);
+}
+
+void ofApp::openComposition(uint32_t id) {
+	if (id != 0 && !project.comp(id)) return;
+	if (id == openComp) return;
+	compFrames[openComp] = frame;
+	openComp = id;
+	const auto it = compFrames.find(id);
+	frame = it == compFrames.end() ? 0 : it->second;
+	applied.clear();
+	if (gv::Composition* c = openedComp()) {
+		if (!c->fluid(activeFluid)) activeFluid = c->fluids.front().id;
+		emitters.reset(c->emitters);
 	}
+	nodeEditor.reset(true);
+	timelineEditor.reset();
+	frame = std::clamp(frame, 0, timeline().lastFrame());
+	applyAnimationNow();
+	setStatus("Abierta: " + openName());
+}
+
+void ofApp::runDeferred() {
+	// Una acción puede pedir otra: se hacen en orden hasta que no quede ninguna.
+	for (int guard = 0; !deferred.empty() && guard < 8; ++guard) {
+		std::vector<std::function<void()>> now;
+		now.swap(deferred);
+		for (auto& action : now) action();
+	}
+	if (openComp != 0 && !project.comp(openComp)) openComposition(0);
+}
+
+bool ofApp::tidyProject() {
+	bool changed = false;
+	if (gv::Composition* c = openedComp()) {
+		// Emisores añadidos o borrados en el visor: su nodo se crea o se borra en el mismo paso de deshacer
+		// (los nuevos van al Fluido que se edita), y la animación de lo borrado se va con ello.
+		if (!c->fluid(activeFluid)) activeFluid = c->fluids.front().id;
+		changed |= gv::syncCompGraph(*c, activeFluid);
+		gv::CompAnimHost host(*c);
+		changed |= c->animation.removeTracks([&](const std::string& p) { return !host.exists(p); });
+	}
+	// Capas: dentro de su composición y con su nombre.
+	gv::GeneralComp& g = project.general;
+	for (auto it = g.layers.begin(); it != g.layers.end();) {
+		const gv::Composition* c = project.comp(it->comp);
+		if (!c) {
+			const uint32_t id = it->id;
+			project.removeLayer(id);
+			it = g.layers.begin();
+			changed = true;
+			continue;
+		}
+		gv::Layer& l = *it;
+		const gv::Layer before = l;
+		const int last = l.start + std::max(c->timeline.duration, 1) - 1;
+		l.in = std::clamp(l.in, l.start, last);
+		l.out = std::clamp(l.out, l.in, last);
+		l.name = c->name;
+		changed |= l.in != before.in || l.out != before.out || l.name != before.name;
+		++it;
+	}
+	{
+		gv::GeneralAnimHost host(g);
+		changed |= g.animation.removeTracks([&](const std::string& p) { return !host.exists(p); });
+	}
+	if (selectedLayer && !g.layer(selectedLayer)) selectedLayer = 0;
+	return changed;
+}
+
+void ofApp::addLayer(uint32_t comp, int start) {
+	if (!project.comp(comp)) return;
+	const int f = std::max(start, 0);
+	gv::Layer& l = project.addLayer(comp, f);
+	selectedLayer = l.id;
+	markChanged();
+	setStatus("Capa «" + l.name + "» en la composición general, desde el fotograma " + ofToString(f)
+		+ (generalOpen() ? "" : " (ábrela en el panel Proyecto para verla)"));
+}
+
+// Selector «Fluido» en las propiedades de cada emisor, y el Fluido junto a su nombre en la lista.
+void ofApp::fluidPicker() {
+	emitters.fluidPicker = [this](gv::Emitter& e) {
+		gv::Composition* c = openedComp();
+		if (!c) return false;
+		const std::vector<uint32_t> targets = gv::emitterTargets(*c, e.seed);
+		if (c->fluids.size() < 2 && targets.size() == 1) return false; // con un solo Fluido no hace falta
+		std::string current = "Ninguno";
+		if (targets.size() > 1) current = "Varios";
+		else if (targets.size() == 1 && c->fluid(targets[0])) current = c->fluid(targets[0])->name;
+		bool changed = false;
+		if (ImGui::BeginCombo("Fluido", current.c_str())) {
+			for (const auto& f : c->fluids) {
+				const bool sel = targets.size() == 1 && targets[0] == f.id;
+				if (ImGui::Selectable(f.name.c_str(), sel) && !sel) {
+					changed |= gv::connectEmitterTo(*c, e.seed, f.id);
+					setStatus(e.name + " suelta ahora líquido en " + f.name);
+				}
+			}
+			ImGui::EndCombo();
+		}
+		help("A qué Fluido suelta líquido este emisor: con su estilo, su viscosidad y su gravedad.\n"
+			"Para que suelte en varios a la vez, conecta su nodo a varios Fluidos en el panel Nodos.");
+		return changed;
+	};
+	emitters.listNote = [this](const gv::Emitter& e) {
+		gv::Composition* c = openedComp();
+		if (!c || c->fluids.size() < 2) return std::string();
+		const std::vector<uint32_t> targets = gv::emitterTargets(*c, e.seed);
+		if (targets.size() > 1) return std::string("  · varios");
+		const gv::FluidParams* f = targets.empty() ? nullptr : c->fluid(targets[0]);
+		return f ? "  · " + f->name : std::string();
+	};
+}
+
+//--------------------------------------------------------------
+// Simulación
+
+gv::CompPlayer& ofApp::compPlayer(uint32_t comp) {
+	auto& p = compPlayers[comp];
+	if (!p) p = std::make_unique<gv::CompPlayer>();
+	return *p;
+}
+
+gv::CompPlayer& ofApp::layerPlayer(uint32_t layer) {
+	auto& p = layerPlayers[layer];
+	if (!p) p = std::make_unique<gv::CompPlayer>();
+	return *p;
+}
+
+void ofApp::prunePlayers() {
+	for (auto it = compPlayers.begin(); it != compPlayers.end();) {
+		if (!project.comp(it->first)) it = compPlayers.erase(it);
+		else ++it;
+	}
+	for (auto it = layerPlayers.begin(); it != layerPlayers.end();) {
+		const gv::Layer* l = project.general.layer(it->first);
+		// Una capa que ahora es de otra composición empieza de cero.
+		if (!l) it = layerPlayers.erase(it);
+		else ++it;
+	}
+}
+
+void ofApp::resetPlayers() {
+	for (auto& p : compPlayers) p.second->reset();
+	for (auto& p : layerPlayers) p.second->reset();
+}
+
+std::vector<const gv::Layer*> ofApp::activeLayers(const gv::GeneralComp& g, int f) const {
+	std::vector<const gv::Layer*> out;
+	bool anySolo = false;
+	for (const auto& l : g.layers) anySolo |= l.visible && l.solo;
+	for (int i = int(g.layers.size()) - 1; i >= 0; --i) {
+		const gv::Layer& l = g.layers[i];
+		const gv::Composition* c = project.comp(l.comp);
+		if (!c || !l.visible || (anySolo && !l.solo) || !l.covers(f)) continue;
+		if (f - l.start < 0 || f - l.start > c->timeline.lastFrame()) continue;
+		out.push_back(&l);
+	}
+	return out;
+}
+
+bool ofApp::stepTowards(int f) {
+	const auto advance = [&](gv::CompPlayer& p, const gv::Composition& c, int target) {
+		p.configure(c, project.outputWidth, project.outputHeight);
+		const std::string err = p.takeError();
+		if (!err.empty()) setStatus(err, true);
+		if (p.frame() > target) p.reset(); // hacia atrás: desde el principio
+		if (p.frame() >= target) return true;
+		p.step(c, nodeTypes);
+		return false;
+	};
+	if (const gv::Composition* c = openedComp()) return advance(compPlayer(c->id), *c, f);
+	for (const gv::Layer* l : activeLayers(project.general, f)) {
+		if (!advance(layerPlayer(l->id), *project.comp(l->comp), f - l->start)) return false;
+	}
+	return true;
+}
+
+bool ofApp::upToDate(int f) {
+	if (const gv::Composition* c = openedComp()) return compPlayer(c->id).frame() == f;
+	for (const gv::Layer* l : activeLayers(project.general, f)) {
+		if (layerPlayer(l->id).frame() != f - l->start) return false;
+	}
+	return true;
 }
 
 // Lleva la simulación hasta el fotograma actual. Ir hacia atrás obliga a empezar desde el 0; si hay muchos
 // fotogramas que calcular se reparten entre varias vueltas (budgetMs cada una) y el visor dice «Calculando…».
 void ofApp::stepSimulation(double budgetMs) {
-	if (simFrame > frame) resetSimulation();
-	if (simFrame == frame) return;
 	const uint64_t start = ofGetElapsedTimeMicros();
-	while (simFrame < frame) {
-		simulateFrame(simFrame);
-		++simFrame;
-		if (simFrame < frame) {
-			glFinish(); // medir de verdad lo que tarda la tarjeta
-			if (double(ofGetElapsedTimeMicros() - start) / 1000.0 > budgetMs) break;
-		}
+	while (!stepTowards(frame)) {
+		glFinish(); // medir de verdad lo que tarda la tarjeta
+		if (double(ofGetElapsedTimeMicros() - start) / 1000.0 > budgetMs) break;
 	}
 }
 
+void ofApp::renderFrame(ofFbo& target, gv::Compositor& comp, int f, const glm::vec4& view) {
+	if (const gv::Composition* c = openedComp()) {
+		// La composición abierta: lo de este fotograma ya está en drive (con lo editado ahora mismo).
+		const gv::CompDrive d = f == frame && &comp == &viewCompositor ? drive : gv::compDriveAt(*c, nodeTypes, f);
+		comp.renderComp(compPlayer(c->id), d, target, view, true);
+		return;
+	}
+	// Composición general: las capas de abajo arriba, cada una con su composición en su propio tiempo.
+	gv::GeneralComp g = project.general;
+	gv::GeneralAnimHost host(g);
+	gv::applyAnimation(g.animation, host, f);
+	comp.beginStack(int(target.getWidth()), int(target.getHeight()));
+	for (const gv::Layer* l : activeLayers(g, f)) {
+		const gv::Composition* c = project.comp(l->comp);
+		const gv::CompDrive d = gv::compDriveAt(*c, nodeTypes, f - l->start);
+		comp.renderComp(layerPlayer(l->id), d, comp.layerTarget(), view, false);
+		comp.pushLayer(l->blend, l->opacity);
+	}
+	comp.endStack(target, g.background);
+}
+
 void ofApp::advanceFrame() {
-	const gv::Timeline& t = project.timeline;
+	const gv::Timeline& t = timeline();
 	if (frame >= t.workEnd) {
 		if (t.loop) frame = t.workStart;
 		else playing = false;
@@ -194,18 +342,18 @@ void ofApp::advanceFrame() {
 }
 
 void ofApp::goToFrame(int f) {
-	frame = std::clamp(f, 0, project.timeline.lastFrame());
+	frame = std::clamp(f, 0, timeline().lastFrame());
 }
 
 void ofApp::togglePlay() {
 	playing = !playing;
 	playClock = 0.0;
-	const gv::Timeline& t = project.timeline;
+	const gv::Timeline& t = timeline();
 	// Como After Effects: fuera del área de trabajo (o al final) empieza desde su inicio.
 	if (playing && (frame >= t.workEnd || frame < t.workStart)) frame = t.workStart;
 }
 
-gv::TimelineEditor::Transport ofApp::transport() const {
+gv::TimelineEditor::Transport ofApp::transport() {
 	gv::TimelineEditor::Transport tr;
 	tr.frame = frame;
 	tr.playing = playing;
@@ -221,13 +369,13 @@ void ofApp::applyTransport(const gv::TimelineEditor::Transport& tr) {
 // Pone en el proyecto los valores animados del fotograma actual y apunta cuáles son: si después la interfaz
 // cambia alguno, es que lo ha editado Gonzalo (ver autoKey).
 void ofApp::applyAnimationNow() {
-	frame = std::clamp(frame, 0, project.timeline.lastFrame());
-	gv::FluidAnimHost host(project.fluid);
-	gv::applyAnimation(project.animation, host, frame);
+	frame = std::clamp(frame, 0, timeline().lastFrame());
+	std::unique_ptr<gv::AnimHost> host = makeAnimHost();
+	gv::applyAnimation(animation(), *host, frame);
 	applied.clear();
-	for (const auto& t : project.animation.tracks) {
+	for (const auto& t : animation().tracks) {
 		gv::NodeValue v;
-		if (host.read(t.path, v)) applied[t.path] = v;
+		if (host->read(t.path, v)) applied[t.path] = v;
 	}
 }
 
@@ -235,15 +383,16 @@ void ofApp::applyAnimationNow() {
 // fotograma actual. También al mover en el visor un emisor con la posición animada.
 void ofApp::autoKey() {
 	if (job.active || applied.empty()) return;
-	gv::FluidAnimHost host(project.fluid);
+	std::unique_ptr<gv::AnimHost> host = makeAnimHost();
+	gv::Animation& anim = animation();
 	bool any = false;
 	for (const auto& entry : applied) {
 		const std::string& path = entry.first;
 		gv::NodeValue now;
-		if (!project.animation.animated(path) || !host.read(path, now) || sameValue(now, entry.second)) continue;
-		const bool isNew = !project.animation.hasKey(path, frame);
-		project.animation.setKey(path, frame, now);
-		if (isNew) setStatus("Keyframe en el fotograma " + ofToString(frame) + ": " + host.group(path) + " / " + host.label(path));
+		if (!anim.animated(path) || !host->read(path, now) || sameValue(now, entry.second)) continue;
+		const bool isNew = !anim.hasKey(path, frame);
+		anim.setKey(path, frame, now);
+		if (isNew) setStatus("Keyframe en el fotograma " + ofToString(frame) + ": " + host->group(path) + " / " + host->label(path));
 		any = true;
 	}
 	if (!any) return;
@@ -255,36 +404,31 @@ void ofApp::autoKey() {
 }
 
 void ofApp::evaluateNodes() {
-	drive = gv::evaluateFluid(project.graph, nodeTypes, project.fluid, evalContext());
+	if (const gv::Composition* c = openedComp()) drive = gv::evaluateComp(*c, nodeTypes, evalContext());
+	else drive = gv::CompDrive();
 }
 
 gv::EvalContext ofApp::evalContext() const {
 	gv::EvalContext ctx;
-	ctx.time = float(project.timeline.seconds(frame));
-	ctx.seed = project.fluid.seed;
+	const gv::Composition* c = openComp ? project.comp(openComp) : nullptr;
+	ctx.time = float(double(frame) / std::max(project.fps(), 1));
+	ctx.seed = c ? c->seed : 1;
 	return ctx;
-}
-
-// Lo que llega al nodo Salida: el fluido, o negro si no tiene imagen conectada.
-void ofApp::renderOutput(ofFbo& target, const gv::FluidDrive& d, const glm::vec4& view) {
-	if (d.imageConnected) {
-		fluid.render(target, d.live, view);
-		return;
-	}
-	target.begin();
-	ofClear(0, 0, 0, 255);
-	target.end();
 }
 
 //--------------------------------------------------------------
 void ofApp::draw() {
 	ofBackground(24);
+	runDeferred();
 
 	// Valores animados de este fotograma (los que se ven en Propiedades, en los nodos y en el visor).
 	applyAnimationNow();
 	evaluateNodes();
-	gv::FluidAnimHost animHost(project.fluid);
-	gv::animUiFrame(&project.animation, &animHost, frame);
+	std::unique_ptr<gv::AnimHost> animHost = makeAnimHost();
+	gv::animUiFrame(&animation(), animHost.get(), frame);
+	if (const gv::Composition* c = openedComp()) {
+		if (const gv::FluidParams* f = c->fluid(activeFluid)) emitters.setDefaultAngle(f->gravityAngle);
+	}
 
 	gui.begin();
 	drawMenuBar();
@@ -300,14 +444,17 @@ void ofApp::draw() {
 	}
 	dockNodesPanel(dockspace);
 	dockTimelinePanel(dockspace);
+	dockProjectPanel(dockspace);
 	drawViewer();
 	drawNodes();
+	drawProject();
 	drawProperties();
 	drawTimeline();
 	drawInfo();
 	{
 		gv::TimelineEditor::Transport tr = transport();
-		if (timelineEditor.settingsPopup(project.timeline, project.animation, tr)) markChanged();
+		const auto setFps = [this](int fps) { changeFps(fps); };
+		if (timelineEditor.settingsPopup(timeline(), animation(), tr, setFps)) markChanged();
 		applyTransport(tr);
 		const std::string msg = timelineEditor.takeMessage();
 		if (!msg.empty()) setStatus(msg);
@@ -338,10 +485,12 @@ void ofApp::draw() {
 	}
 	commitUndo();
 	gui.end();
+	animHost.reset();
 
-	// El fluido se pinta en la textura del visor antes de dibujar la interfaz (con lo editado ahora mismo).
+	// La imagen se pinta en la textura del visor antes de dibujar la interfaz (con lo editado ahora mismo).
+	if (!deferred.empty()) runDeferred();
 	evaluateNodes();
-	if (preview.isAllocated()) renderOutput(preview, drive, previewView);
+	if (preview.isAllocated()) renderFrame(preview, viewCompositor, frame, previewView);
 	gui.draw();
 }
 
@@ -360,9 +509,9 @@ void ofApp::keyPressed(int key) {
 	if (ctrl && (key == 's' || key == 19)) {
 		saveProject(ofGetKeyPressed(OF_KEY_SHIFT));
 	} else if (ctrl && (key == 'o' || key == 15)) {
-		openProject();
+		later([this] { openProject(); });
 	} else if (ctrl && (key == 'n' || key == 14)) {
-		newProject();
+		later([this] { newProject(); });
 	}
 }
 
@@ -372,11 +521,11 @@ void ofApp::globalShortcuts() {
 	if (io.WantTextInput || job.active || ImGui::GetTopMostPopupModal()) return;
 	// Ctrl+Z / Ctrl+Mayús+Z (o Ctrl+Y).
 	if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
-		undo();
+		later([this] { undo(); });
 		return;
 	}
 	if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)) {
-		redo();
+		later([this] { redo(); });
 		return;
 	}
 	// Ctrl+Espacio: el panel bajo el ratón a pantalla completa, o volver a todos los paneles (como en Blender).
@@ -386,7 +535,7 @@ void ofApp::globalShortcuts() {
 		else toggleMaximize(p);
 		return;
 	}
-	const gv::Timeline& t = project.timeline;
+	const gv::Timeline& t = timeline();
 	const bool noMods = io.KeyMods == ImGuiMod_None;
 	if (ImGui::IsKeyChordPressed(ImGuiKey_Space)) {
 		togglePlay();
@@ -402,14 +551,14 @@ void ofApp::globalShortcuts() {
 		goToFrame(t.workEnd);
 	} else if (ImGui::IsKeyChordPressed(ImGuiKey_UpArrow) || ImGui::IsKeyChordPressed(ImGuiKey_K)) {
 		// Keyframe siguiente (Blender: flecha arriba; After Effects: K).
-		const std::vector<int> keys = project.animation.keyFrames();
+		const std::vector<int> keys = animation().keyFrames();
 		const auto it = std::upper_bound(keys.begin(), keys.end(), frame);
 		if (it != keys.end()) {
 			playing = false;
 			goToFrame(*it);
 		}
 	} else if (ImGui::IsKeyChordPressed(ImGuiKey_DownArrow) || ImGui::IsKeyChordPressed(ImGuiKey_J)) {
-		const std::vector<int> keys = project.animation.keyFrames();
+		const std::vector<int> keys = animation().keyFrames();
 		const auto it = std::lower_bound(keys.begin(), keys.end(), frame);
 		if (it != keys.begin()) {
 			playing = false;
@@ -435,13 +584,15 @@ void ofApp::buildDefaultLayout(ImGuiID dockspace, bool force) {
 	ImGui::DockBuilderRemoveNode(dockspace);
 	ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
 	ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
-	ImGuiID main = dockspace, right = 0, bottom = 0, info = 0, nodes = 0;
+	ImGuiID main = dockspace, right = 0, bottom = 0, info = 0, nodes = 0, projectNode = 0;
 	ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.27f, &right, &main);
+	ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.24f, &projectNode, &right);
 	ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.26f, &bottom, &main);
 	ImGui::DockBuilderSplitNode(bottom, ImGuiDir_Right, 0.30f, &info, &bottom);
 	ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.45f, &nodes, &main);
 	ImGui::DockBuilderDockWindow(kViewer, main);
 	ImGui::DockBuilderDockWindow(kNodes, nodes);
+	ImGui::DockBuilderDockWindow(kProject, projectNode);
 	ImGui::DockBuilderDockWindow(kProps, right);
 	ImGui::DockBuilderDockWindow(kTimeline, bottom);
 	ImGui::DockBuilderDockWindow(kInfo, info);
@@ -483,6 +634,23 @@ void ofApp::dockTimelinePanel(ImGuiID dockspace) {
 	ImGui::DockBuilderFinish(dockspace);
 }
 
+// Y para el panel Proyecto (v0.7): la primera vez, encima de Propiedades, como en After Effects.
+void ofApp::dockProjectPanel(ImGuiID dockspace) {
+	if (projectDocked) return;
+	if (ImGui::FindWindowSettingsByID(ImHashStr(kProject))) {
+		projectDocked = true;
+		return;
+	}
+	ImGuiWindow* props = ImGui::FindWindowByName(kProps);
+	if (!props) return; // primer fotograma: Propiedades aún no existe
+	projectDocked = true;
+	if (!props->DockNode) return;
+	ImGuiID up = 0, down = 0;
+	ImGui::DockBuilderSplitNode(props->DockNode->ID, ImGuiDir_Up, 0.26f, &up, &down);
+	ImGui::DockBuilderDockWindow(kProject, up);
+	ImGui::DockBuilderFinish(dockspace);
+}
+
 // Panel maximizado (Ctrl+Espacio, como en Blender): se dibuja en una ventana propia que ocupa toda la zona de
 // paneles. Los demás paneles no se dibujan; ImGui guarda su hueco y vuelven a su sitio al salir.
 bool ofApp::beginPanel(const char* name, ImGuiWindowFlags flags) {
@@ -507,32 +675,61 @@ void ofApp::toggleMaximize(const char* name) {
 //--------------------------------------------------------------
 void ofApp::drawMenuBar() {
 	if (!ImGui::BeginMainMenuBar()) return;
+	gv::Composition* c = openedComp();
 	if (ImGui::BeginMenu("Archivo")) {
-		if (ImGui::MenuItem("Nuevo", "Ctrl+N")) newProject();
+		if (ImGui::MenuItem("Nuevo", "Ctrl+N")) later([this] { newProject(); });
 		if (ImGui::BeginMenu("Nuevo desde ejemplo")) {
-			if (ImGui::MenuItem("Tinta y disparos")) newProject(true);
+			if (ImGui::MenuItem("Tinta y disparos")) later([this] { newProject(true); });
 			tooltip("Tinta luminosa sobre negro, un disparo de color nuevo cada segundo y paredes cerradas.");
 			ImGui::EndMenu();
 		}
-		if (ImGui::MenuItem("Abrir...", "Ctrl+O")) openProject();
+		if (ImGui::MenuItem("Abrir...", "Ctrl+O")) later([this] { openProject(); });
 		if (ImGui::MenuItem("Guardar", "Ctrl+S")) saveProject(false);
 		if (ImGui::MenuItem("Guardar como...", "Ctrl+Mayús+S")) saveProject(true);
+		ImGui::Separator();
+		if (ImGui::MenuItem("Importar composición...")) later([this] { importComposition(); });
+		tooltip("Añade al proyecto una composición guardada como archivo (.gonxocomp).");
+		if (ImGui::MenuItem("Guardar composición como archivo...", nullptr, false, c != nullptr)) {
+			const uint32_t id = openComp;
+			later([this, id] { saveCompositionAs(id); });
+		}
+		tooltip("Guarda la composición abierta en un archivo .gonxocomp, para usarla en otro proyecto.");
 		ImGui::Separator();
 		if (ImGui::MenuItem("Salir")) ofExit();
 		ImGui::EndMenu();
 	}
 	if (ImGui::BeginMenu("Editar")) {
-		if (ImGui::MenuItem("Deshacer", "Ctrl+Z", false, pendingEdit || !undoStack.empty())) undo();
-		if (ImGui::MenuItem("Rehacer", "Ctrl+Mayús+Z", false, !redoStack.empty())) redo();
+		if (ImGui::MenuItem("Deshacer", "Ctrl+Z", false, pendingEdit || !undoStack.empty())) later([this] { undo(); });
+		if (ImGui::MenuItem("Rehacer", "Ctrl+Mayús+Z", false, !redoStack.empty())) later([this] { redo(); });
 		ImGui::Separator();
-		const bool sel = emitters.hasSelection(project.fluid);
-		if (ImGui::MenuItem("Duplicar emisor", "Mayús+D", false, sel) && emitters.duplicateSelected(project.fluid)) markChanged();
-		if (ImGui::MenuItem("Borrar emisor", "X", false, sel) && emitters.deleteSelected(project.fluid)) markChanged();
-		if (ImGui::MenuItem("Ocultar emisor", "H", false, sel) && emitters.hideSelected(project.fluid)) markChanged();
-		if (ImGui::MenuItem("Mostrar ocultos", "Alt+H") && emitters.revealAll(project.fluid)) markChanged();
+		const bool sel = c && emitters.hasSelection(c->emitters);
+		if (ImGui::MenuItem("Duplicar emisor", "Mayús+D", false, sel) && emitters.duplicateSelected(c->emitters)) markChanged();
+		if (ImGui::MenuItem("Borrar emisor", "X", false, sel) && emitters.deleteSelected(c->emitters)) markChanged();
+		if (ImGui::MenuItem("Ocultar emisor", "H", false, sel) && emitters.hideSelected(c->emitters)) markChanged();
+		if (ImGui::MenuItem("Mostrar ocultos", "Alt+H", false, c != nullptr) && emitters.revealAll(c->emitters)) markChanged();
+		ImGui::EndMenu();
+	}
+	if (ImGui::BeginMenu("Composición")) {
+		if (ImGui::MenuItem("Composición general", nullptr, generalOpen())) later([this] { openComposition(0); });
+		for (const auto& comp : project.comps) {
+			const uint32_t id = comp.id;
+			if (ImGui::MenuItem(comp.name.c_str(), nullptr, openComp == id)) later([this, id] { openComposition(id); });
+		}
+		ImGui::Separator();
+		if (ImGui::MenuItem("Nueva composición")) later([this] { newComposition(false); });
+		if (ImGui::MenuItem("Nueva desde «Tinta y disparos»")) later([this] { newComposition(true); });
+		if (ImGui::MenuItem("Añadir a la composición general", nullptr, false, c != nullptr)) {
+			const uint32_t id = openComp;
+			const auto it = compFrames.find(0);
+			const int at = it == compFrames.end() ? 0 : it->second;
+			later([this, id, at] { addLayer(id, at); });
+		}
+		tooltip("Pone la composición abierta como una capa de la composición general, en el fotograma de su cabezal.");
 		ImGui::EndMenu();
 	}
 	if (ImGui::BeginMenu("Render")) {
+		const std::string what = "Exporta lo abierto: " + openName();
+		ImGui::TextDisabled("%s", what.c_str());
 		if (ImGui::MenuItem("Exportar fotograma actual", "F12")) startExport(false);
 		if (ImGui::MenuItem("Exportar secuencia PNG", "Ctrl+F12")) startExport(true);
 		ImGui::Separator();
@@ -544,24 +741,20 @@ void ofApp::drawMenuBar() {
 	if (ImGui::BeginMenu("Reproducción")) {
 		if (ImGui::MenuItem(playing ? "Parar" : "Reproducir", "Espacio")) togglePlay();
 		if (ImGui::MenuItem("Ir al inicio", "R")) {
-			if (frame == project.timeline.workStart) resetSimulation();
-			goToFrame(project.timeline.workStart);
+			if (frame == timeline().workStart) resetSimulation();
+			goToFrame(timeline().workStart);
 		}
 		if (ImGui::MenuItem("Fotograma anterior", "Izquierda")) goToFrame(frame - 1);
 		if (ImGui::MenuItem("Fotograma siguiente", "Derecha")) goToFrame(frame + 1);
 		ImGui::Separator();
 		if (ImGui::MenuItem("Ajustes de la línea de tiempo...", "Ctrl+K")) timelineEditor.openSettings();
-		if (ImGui::MenuItem("Bucle", nullptr, project.timeline.loop)) {
-			project.timeline.loop = !project.timeline.loop;
+		if (ImGui::MenuItem("Bucle", nullptr, timeline().loop)) {
+			timeline().loop = !timeline().loop;
 			markChanged();
 		}
 		ImGui::Separator();
-		if (ImGui::MenuItem("Nueva variación")) {
-			project.fluid.seed = 1 + uint32_t(ofRandom(9999));
-			markChanged();
-			resetSimulation();
-		}
-		tooltip("Cambia la semilla: las gotas y los disparos salen distintos (la animación no cambia).");
+		if (ImGui::MenuItem("Nueva variación", nullptr, false, c != nullptr)) newVariation();
+		tooltip("Cambia la semilla de la composición abierta: las gotas y los disparos salen distintos (la animación no cambia).");
 		ImGui::EndMenu();
 	}
 	// Ventana, como en Blender y After Effects: paneles a pantalla completa y distribución.
@@ -601,15 +794,37 @@ void ofApp::drawViewer() {
 		ImGui::End();
 		return;
 	}
+	gv::Composition* comp = openedComp();
 	const float aspect = outputAspect();
 	ImGuiIO& io = ImGui::GetIO();
 	const float fbs = io.DisplayFramebufferScale.x > 0 ? io.DisplayFramebufferScale.x : 1.0f;
 	const float outW = float(project.outputWidth), outH = float(project.outputHeight);
 
-	// Cabecera del visor, como en Blender: menú Añadir, zoom y, a la derecha, el interruptor de Overlays.
+	// Cabecera del visor, como en Blender: composición, menú Añadir, zoom y, a la derecha, Overlays.
 	if (ImGui::BeginMenuBar()) {
+		// Qué composición se ve (como las pestañas de composición de After Effects).
+		const std::string current = openName();
+		ImGui::SetNextItemWidth(std::floor(ImGui::GetFontSize() * 10.0f));
+		if (ImGui::BeginCombo("##composicion", current.c_str())) {
+			if (ImGui::Selectable("Composición general", generalOpen())) later([this] { openComposition(0); });
+			for (const auto& c : project.comps) {
+				const uint32_t id = c.id;
+				if (ImGui::Selectable(c.name.c_str(), openComp == id)) later([this, id] { openComposition(id); });
+			}
+			ImGui::EndCombo();
+		}
+		tooltip("La composición que se ve, se edita y se exporta. También: doble clic en el panel Proyecto.");
 		if (ImGui::BeginMenu("Añadir")) {
-			if (emitters.addMenuItems(project.fluid, { 0.5f, 0.5f }, aspect)) markChanged();
+			if (comp) {
+				if (emitters.addMenuItems(comp->emitters, { 0.5f, 0.5f }, aspect)) markChanged();
+			} else {
+				ImGui::TextDisabled("Capa (desde el fotograma actual)");
+				for (const auto& c : project.comps) {
+					const uint32_t id = c.id;
+					const int at = frame;
+					if (ImGui::MenuItem(c.name.c_str())) later([this, id, at] { addLayer(id, at); });
+				}
+			}
 			ImGui::EndMenu();
 		}
 		// Zoom, como la lista de ampliación de After Effects.
@@ -719,55 +934,76 @@ void ofApp::drawViewer() {
 		const ImTextureID tex = (ImTextureID)(uintptr_t)preview.getTexture().getTextureData().textureID;
 		dl->AddImage(tex, visMin, visMax, ImVec2(0, 1), ImVec2(1, 0));
 	}
-	if (!drive.imageConnected) {
-		const char* msg = "La Salida no tiene imagen: en el panel Nodos, conecta Fluido > Imagen con Salida > Imagen";
+	const auto centerText = [&](const char* msg) {
 		const ImVec2 ts = ImGui::CalcTextSize(msg);
 		dl->AddText(ImVec2(content.x + (avail.x - ts.x) * 0.5f, content.y + avail.y * 0.5f - ts.y), IM_COL32(230, 230, 230, 220), msg);
+	};
+	if (comp && drive.root < 0) {
+		centerText("La Salida no tiene imagen: en el panel Nodos, conecta Fluido > Imagen con Salida > Imagen");
+	} else if (!comp && project.general.layers.empty()) {
+		centerText("Composición general vacía: arrastra una composición desde el panel Proyecto hasta aquí");
 	}
 
-	// Emisores: gizmos, clics y atajos (Mayús+A, G, Mayús+D, X, H, Alt+H) con el ratón sobre el visor.
-	if (emitters.viewer(project.fluid, imageMin, size, hovered && !viewPanning, showOverlays)) markChanged();
-	if (hovered && !io.WantTextInput && ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiMod_Alt | ImGuiKey_Z)) {
-		showOverlays = !showOverlays;
+	// Composición arrastrada desde el panel Proyecto: capa nueva en el fotograma actual de la general.
+	ImGui::SetCursorScreenPos(content);
+	ImGui::Dummy(avail);
+	if (ImGui::BeginDragDropTarget()) {
+		if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("GV_COMP")) {
+			if (p->DataSize == int(sizeof(uint32_t))) {
+				const uint32_t id = *static_cast<const uint32_t*>(p->Data);
+				const auto it = compFrames.find(0);
+				const int at = generalOpen() ? frame : (it == compFrames.end() ? 0 : it->second);
+				later([this, id, at] { addLayer(id, at); });
+			}
+		}
+		ImGui::EndDragDropTarget();
 	}
-	// I: keyframe de posición del emisor seleccionado (Alt+I lo quita), como I en el visor de Blender.
-	if (hovered && !io.WantTextInput && !emitters.busy()) {
-		const bool add = ImGui::IsKeyChordPressed(ImGuiKey_I);
-		const bool remove = ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_I);
-		if (add || remove) {
-			const uint32_t seed = emitters.selectedSeed(project.fluid);
-			if (!seed) {
-				setStatus("Selecciona un emisor en el visor para ponerle un keyframe de posición (I)");
-			} else {
-				gv::FluidAnimHost host(project.fluid);
-				bool any = false;
-				for (const char* key : { "x", "y" }) {
-					const std::string path = gv::emitterPath(seed, key);
-					gv::NodeValue v;
-					if (add && host.read(path, v)) {
-						project.animation.setKey(path, frame, v);
-						any = true;
-					} else if (remove) {
-						any |= project.animation.removeKey(path, frame);
+
+	if (comp) {
+		// Emisores: gizmos, clics y atajos (Mayús+A, G, Mayús+D, X, H, Alt+H) con el ratón sobre el visor.
+		if (emitters.viewer(comp->emitters, imageMin, size, hovered && !viewPanning, showOverlays)) markChanged();
+		// I: keyframe de posición del emisor seleccionado (Alt+I lo quita), como I en el visor de Blender.
+		if (hovered && !io.WantTextInput && !emitters.busy()) {
+			const bool add = ImGui::IsKeyChordPressed(ImGuiKey_I);
+			const bool remove = ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_I);
+			if (add || remove) {
+				const uint32_t seed = emitters.selectedSeed(comp->emitters);
+				if (!seed) {
+					setStatus("Selecciona un emisor en el visor para ponerle un keyframe de posición (I)");
+				} else {
+					gv::CompAnimHost host(*comp);
+					bool any = false;
+					for (const char* key : { "x", "y" }) {
+						const std::string path = gv::emitterPath(seed, key);
+						gv::NodeValue v;
+						if (add && host.read(path, v)) {
+							comp->animation.setKey(path, frame, v);
+							any = true;
+						} else if (remove) {
+							any |= comp->animation.removeKey(path, frame);
+						}
 					}
-				}
-				if (any) {
-					markChanged();
-					const std::string who = host.group(gv::emitterPath(seed, "x"));
-					setStatus((add ? "Keyframe de posición en el fotograma " : "Keyframe de posición quitado del fotograma ")
-						+ ofToString(frame) + ": " + who);
+					if (any) {
+						markChanged();
+						const std::string who = host.group(gv::emitterPath(seed, "x"));
+						setStatus((add ? "Keyframe de posición en el fotograma " : "Keyframe de posición quitado del fotograma ")
+							+ ofToString(frame) + ": " + who);
+					}
 				}
 			}
 		}
 	}
+	if (hovered && !io.WantTextInput && ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiMod_Alt | ImGuiKey_Z)) {
+		showOverlays = !showOverlays;
+	}
 
 	// Datos superpuestos en la esquina, como el visor de Blender.
-	const std::string overlay = ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight)
+	const std::string overlay = openName() + "  ·  " + ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight)
 		+ "  ·  fotograma " + ofToString(frame) + "  ·  " + ofToString(int(ofGetFrameRate())) + " fps";
 	dl->AddText(ImVec2(content.x + 10, content.y + 6), IM_COL32(220, 220, 220, 200), overlay.c_str());
 	if (calculating() && !job.active) {
 		char buf[96];
-		std::snprintf(buf, sizeof(buf), "Calculando... fotograma %d de %d", simFrame, frame);
+		std::snprintf(buf, sizeof(buf), "Calculando... hasta el fotograma %d", frame);
 		dl->AddText(ImVec2(content.x + 10, content.y + 8 + ImGui::GetFontSize()), IM_COL32(255, 190, 80, 255), buf);
 	}
 	ImGui::End();
@@ -783,14 +1019,31 @@ void ofApp::drawNodes() {
 		ImGui::End();
 		return;
 	}
-	gv::FluidNodeHost host(project.fluid, emitters, outputAspect());
+	gv::Composition* c = openedComp();
+	if (!c) {
+		if (ImGui::BeginMenuBar()) {
+			ImGui::TextDisabled("Composición general");
+			ImGui::EndMenuBar();
+		}
+		const char* msg = "La composición general no tiene nodos: está hecha de capas (panel Línea de tiempo).\n"
+			"Para ver los nodos de una composición, haz doble clic en ella (panel Proyecto) o en su capa.";
+		const ImVec2 avail = ImGui::GetContentRegionAvail();
+		const ImVec2 ts = ImGui::CalcTextSize(msg);
+		ImGui::SetCursorPos(ImVec2(std::max((avail.x - ts.x) * 0.5f, 8.0f), ImGui::GetCursorPosY() + std::max((avail.y - ts.y) * 0.45f, 8.0f)));
+		ImGui::TextDisabled("%s", msg);
+		ImGui::End();
+		return;
+	}
+	gv::CompNodeHost host(*c, emitters, outputAspect(), activeFluid);
 	if (ImGui::BeginMenuBar()) {
-		nodeEditor.menuBar(project.graph, nodeTypes, host);
+		nodeEditor.menuBar(c->graph, nodeTypes, host);
+		ImGui::TextDisabled("· %s", c->name.c_str());
 		ImGui::EndMenuBar();
 	}
-	if (nodeEditor.draw(project.graph, nodeTypes, host, evalContext())) markChanged();
-	const std::string msg = nodeEditor.takeMessage();
+	if (nodeEditor.draw(c->graph, nodeTypes, host, evalContext())) markChanged();
+	std::string msg = nodeEditor.takeMessage();
 	if (!msg.empty()) setStatus(msg);
+	if (!host.message.empty()) setStatus(host.message);
 	ImGui::End();
 }
 
@@ -802,569 +1055,42 @@ void ofApp::drawTimeline() {
 		ImGui::End();
 		return;
 	}
-	gv::FluidAnimHost host(project.fluid);
+	std::unique_ptr<gv::AnimHost> host = makeAnimHost();
 	gv::TimelineEditor::Transport tr = transport();
-	if (timelineEditor.draw(project.timeline, project.animation, host, tr)) markChanged();
+	gv::TimelineEditor::Layers layers;
+	if (generalOpen()) {
+		layers.list = &project.general.layers;
+		layers.duration = [this](uint32_t comp) {
+			const gv::Composition* c = project.comp(comp);
+			return c ? c->timeline.duration : 1;
+		};
+		layers.selected = selectedLayer;
+	}
+	if (timelineEditor.draw(timeline(), animation(), *host, tr, generalOpen() ? &layers : nullptr)) markChanged();
 	applyTransport(tr);
+	if (generalOpen()) {
+		selectedLayer = layers.selected;
+		if (layers.openComp) {
+			const uint32_t id = layers.openComp;
+			later([this, id] { openComposition(id); });
+		}
+		if (layers.dropComp) {
+			const uint32_t id = layers.dropComp;
+			const int at = layers.dropFrame;
+			later([this, id, at] { addLayer(id, at); });
+		}
+		if (layers.deleteLayer) {
+			const uint32_t id = layers.deleteLayer;
+			later([this, id] {
+				const gv::Layer* l = project.general.layer(id);
+				if (!l) return;
+				setStatus("Capa «" + l->name + "» borrada (Ctrl+Z la recupera)");
+				project.removeLayer(id);
+				markChanged();
+			});
+		}
+	}
 	const std::string msg = timelineEditor.takeMessage();
 	if (!msg.empty()) setStatus(msg);
 	ImGui::End();
-}
-
-//--------------------------------------------------------------
-void ofApp::drawProperties() {
-	if (panelHidden(kProps)) return;
-	if (!beginPanel(kProps)) {
-		ImGui::End();
-		return;
-	}
-	gv::FluidParams& f = project.fluid;
-	bool changed = false;
-	ImGui::PushItemWidth(-ImGui::GetFontSize() * 9.0f);
-
-	// Cada sección deja a la izquierda el hueco de los rombos de keyframe (ver core/anim/AnimUi.h).
-	if (ImGui::CollapsingHeader("Estilo", ImGuiTreeNodeFlags_DefaultOpen)) {
-		Gutter gutter;
-		const auto& pals = gv::fluidPalettes();
-		// Todos los botones con el ancho del nombre más largo.
-		float buttonW = ImGui::GetFontSize() * 7.0f;
-		for (const auto& pal : pals) {
-			buttonW = std::max(buttonW, ImGui::CalcTextSize(pal.name.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f);
-		}
-		for (int i = 0; i < int(pals.size()); ++i) {
-			if (i % 3) ImGui::SameLine();
-			const bool sel = f.palette == i;
-			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-			if (ImGui::Button(pals[i].name.c_str(), ImVec2(buttonW, 0))) {
-				f.palette = i;
-				f.mainColor = pals[i].c2;
-				f.background = pals[i].bg;
-				f.metal = pals[i].metal;
-				f.glow = pals[i].glow;
-				changed = true;
-			}
-			if (sel) ImGui::PopStyleColor();
-		}
-		changed |= gv::fluidParamWidget("mainColor", f, drive);
-		changed |= gv::fluidParamWidget("background", f, drive);
-	}
-
-	if (ImGui::CollapsingHeader("Emisores", ImGuiTreeNodeFlags_DefaultOpen)) {
-		Gutter gutter;
-		changed |= emitters.panel(f, outputAspect());
-	}
-
-	// Los parámetros con cable en el panel Nodos se ven morados, con el valor de cada momento.
-	if (ImGui::CollapsingHeader("Gravedad", ImGuiTreeNodeFlags_DefaultOpen)) {
-		Gutter gutter;
-		changed |= gv::fluidParamWidget("gravityAngle", f, drive);
-		changed |= gv::fluidParamWidget("gravity", f, drive);
-		changed |= ImGui::Checkbox("Paredes cerradas", &f.closedWalls);
-		help("El líquido no sale de la imagen: choca, resbala por los bordes y se desvanece poco a poco. "
-			"Así el color se acumula en el marco, bueno para el ambilight.");
-	}
-
-	if (ImGui::CollapsingHeader("Movimiento", ImGuiTreeNodeFlags_DefaultOpen)) {
-		Gutter gutter;
-		for (const char* key : { "speed", "viscosity", "curl", "fade" }) changed |= gv::fluidParamWidget(key, f, drive);
-	}
-
-	if (ImGui::CollapsingHeader("Superficie")) {
-		Gutter gutter;
-		const auto& pals = gv::fluidPalettes();
-		const bool inkStyle = pals[std::clamp(f.palette, 0, int(pals.size()) - 1)].emissive > 0.5f;
-		if (inkStyle) {
-			for (const char* key : { "inkGain", "inkRelief" }) changed |= gv::fluidParamWidget(key, f, drive);
-		} else {
-			for (const char* key : { "shine", "relief", "edge", "metal", "shadow" }) changed |= gv::fluidParamWidget(key, f, drive);
-		}
-		const char* qualities[] = { "Normal", "Alta", "Máxima", "Ultra" };
-		if (ImGui::Combo("Calidad", &f.quality, qualities, 4)) {
-			changed = true;
-			applyOutputSize();
-		}
-		help("Resolución de la simulación. Cuanto más alta, remolinos más finos y más trabajo para la tarjeta gráfica.");
-	}
-
-	if (ImGui::CollapsingHeader("Resplandor")) {
-		Gutter gutter;
-		for (const char* key : { "glow", "glowRadius", "glowThreshold" }) changed |= gv::fluidParamWidget(key, f, drive);
-	}
-
-	if (ImGui::CollapsingHeader("Salida", ImGuiTreeNodeFlags_DefaultOpen)) {
-		Gutter gutter;
-		if (ImGui::BeginCombo("Preajuste", "Elegir...")) {
-			for (const auto& p : kOutputPresets) {
-				if (ImGui::Selectable(p.label)) {
-					pendingW = p.w;
-					pendingH = p.h;
-				}
-			}
-			ImGui::EndCombo();
-		}
-		ImGui::InputInt("Ancho (px)", &pendingW, 0, 0);
-		ImGui::InputInt("Alto (px)", &pendingH, 0, 0);
-		pendingW = ofClamp(pendingW, 16, 16384);
-		pendingH = ofClamp(pendingH, 16, 16384);
-		const bool differs = pendingW != project.outputWidth || pendingH != project.outputHeight;
-		ImGui::BeginDisabled(!differs);
-		if (ImGui::Button("Aplicar resolución")) {
-			project.outputWidth = pendingW;
-			project.outputHeight = pendingH;
-			changed = true;
-			applyOutputSize();
-		}
-		ImGui::EndDisabled();
-	}
-
-	if (ImGui::CollapsingHeader("Exportar", ImGuiTreeNodeFlags_DefaultOpen)) {
-		Gutter gutter;
-		drawExportSection();
-	}
-
-	if (ImGui::CollapsingHeader("Simulación", ImGuiTreeNodeFlags_DefaultOpen)) {
-		Gutter gutter;
-		if (ImGui::Button(playing ? "Parar" : "Reproducir")) togglePlay();
-		tooltip("Espacio");
-		ImGui::SameLine();
-		if (ImGui::Button("Ir al inicio")) {
-			if (frame == project.timeline.workStart) resetSimulation();
-			goToFrame(project.timeline.workStart);
-		}
-		tooltip("Vuelve al inicio del área de trabajo (R). Si ya está ahí, la simulación empieza de nuevo.");
-		ImGui::SameLine();
-		if (ImGui::Button("Nueva variación")) {
-			f.seed = 1 + uint32_t(ofRandom(9999));
-			changed = true;
-			resetSimulation();
-		}
-		tooltip("Cambia la semilla: las gotas y los disparos salen distintos (la animación no cambia).");
-		ImGui::TextDisabled("Variación #%u", f.seed);
-	}
-
-	ImGui::PopItemWidth();
-	if (changed) markChanged();
-	ImGui::End();
-}
-
-// Sección Exportar: carpeta, nombre, rango y los botones de exportar.
-void ofApp::drawExportSection() {
-	gv::ExportSettings& x = project.exportSettings;
-	const gv::Timeline& t = project.timeline;
-	bool changed = false;
-
-	changed |= ImGui::InputTextWithHint("Carpeta", "data/renders del programa", &x.folder);
-	help("Dónde se guardan las imágenes. Pulsa «Elegir...» o escribe la ruta. Si la carpeta no existe, se crea.");
-	if (ImGui::Button("Elegir...")) {
-		const std::string chosen = gv::chooseFolder("Carpeta para la secuencia PNG", exportFolder());
-		if (!chosen.empty()) {
-			x.folder = chosen;
-			changed = true;
-		}
-	}
-	tooltip("Elegir la carpeta con la ventana de Windows");
-	ImGui::SameLine();
-	if (ImGui::Button("Abrir carpeta")) {
-		if (!gv::ensureFolder(exportFolder()) || !gv::openFolder(exportFolder())) setStatus("No se pudo abrir " + exportFolder(), true);
-	}
-	tooltip("Abre la carpeta en el Explorador de Windows");
-
-	changed |= ImGui::InputText("Nombre", &x.name);
-	if (ImGui::IsItemDeactivatedAfterEdit()) x.name = safeName(x.name);
-	help("Los archivos salen como nombre_0000.png, nombre_0001.png... con el número de fotograma.\n"
-		"Si ya hay archivos con el mismo nombre en la carpeta, se sustituyen.");
-
-	const char* ranges[] = { "Área de trabajo", "Toda la línea de tiempo" };
-	changed |= ImGui::Combo("Rango", &x.range, ranges, 2);
-	help("Área de trabajo: la barra de encima de la línea de tiempo (Inicio y Fin). Toda: del fotograma 0 al último.");
-	const int first = x.range == 0 ? t.workStart : 0;
-	const int last = x.range == 0 ? t.workEnd : t.lastFrame();
-	const int n = last - first + 1;
-	const std::string name = safeName(x.name);
-	ImGui::TextDisabled("%d imágenes · %.2f s a %d fps · %d x %d", n, n / float(std::max(t.fps, 1)), t.fps,
-		project.outputWidth, project.outputHeight);
-	ImGui::TextDisabled("%s_%04d.png ... %s_%04d.png", name.c_str(), first, name.c_str(), last);
-
-	if (ImGui::Button("Exportar secuencia PNG", ImVec2(-FLT_MIN, 0))) startExport(true);
-	tooltip("Calcula la simulación desde el fotograma 0 y guarda cada fotograma del rango a la resolución de salida (Ctrl+F12).");
-	if (ImGui::Button("Exportar fotograma actual", ImVec2(-FLT_MIN, 0))) startExport(false);
-	tooltip("Guarda solo el fotograma actual, con el nombre que tendría en la secuencia (F12).");
-	if (changed) markChanged();
-}
-
-//--------------------------------------------------------------
-void ofApp::drawInfo() {
-	if (panelHidden(kInfo)) return;
-	if (!beginPanel(kInfo)) {
-		ImGui::End();
-		return;
-	}
-	const glm::ivec2 s = fluid.simSize(), d = fluid.dyeSize();
-	ImGui::TextDisabled("%s %s  ·  simulación %dx%d  ·  tinta %dx%d  ·  visor %dx%d  ·  %.0f fps  ·  fotograma %d (%.2f s)",
-		gv::kAppName, gv::kVersion, s.x, s.y, d.x, d.y, viewerSize.x, viewerSize.y, ofGetFrameRate(), frame,
-		project.timeline.seconds(frame));
-	ImGui::Separator();
-	ImGui::BeginChild("mensajes");
-	for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
-		if (it->error) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", it->text.c_str());
-		else ImGui::TextUnformatted(it->text.c_str());
-	}
-	ImGui::EndChild();
-	ImGui::End();
-}
-
-//--------------------------------------------------------------
-void ofApp::setStatus(const std::string& text, bool isError) {
-	messages.push_back({ ofGetTimestampString("%H:%M:%S") + "  " + text, isError });
-	while (messages.size() > 200) messages.pop_front();
-	if (isError) ofLogError("GonxoVisual") << text;
-	else ofLogNotice("GonxoVisual") << text;
-}
-
-void ofApp::markChanged() {
-	pendingEdit = true;
-	if (!dirty) {
-		dirty = true;
-		updateTitle();
-	}
-}
-
-//--------------------------------------------------------------
-void ofApp::commitUndo(bool force) {
-	// Emisores añadidos o borrados en el visor: su nodo se crea o se borra en el mismo paso de deshacer,
-	// y la animación de un emisor borrado se va con él.
-	if (gv::syncFluidGraph(project.graph, project.fluid)) markChanged();
-	{
-		gv::FluidAnimHost host(project.fluid);
-		if (project.animation.removeTracks([&](const std::string& p) { return !host.exists(p); })) markChanged();
-	}
-	if (!pendingEdit) return;
-	// Esperar a que termine la edición (arrastre, deslizador, texto, mover con G, keyframes).
-	if (!force && (ImGui::IsAnyItemActive() || emitters.busy() || nodeEditor.busy() || timelineEditor.busy())) return;
-	pendingEdit = false;
-	if (gv::projectToJson(project) == gv::projectToJson(undoBase)) return; // no cambió nada
-	undoStack.push_back(undoBase);
-	while (undoStack.size() > 100) undoStack.pop_front();
-	redoStack.clear();
-	undoBase = project;
-}
-
-void ofApp::undo() {
-	commitUndo(true);
-	if (undoStack.empty()) {
-		setStatus("No hay nada que deshacer");
-		return;
-	}
-	redoStack.push_back(project);
-	const gv::ProjectData state = undoStack.back();
-	undoStack.pop_back();
-	restoreState(state);
-	setStatus("Deshacer");
-}
-
-void ofApp::redo() {
-	commitUndo(true);
-	if (redoStack.empty()) {
-		setStatus("No hay nada que rehacer");
-		return;
-	}
-	undoStack.push_back(project);
-	const gv::ProjectData state = redoStack.back();
-	redoStack.pop_back();
-	restoreState(state);
-	setStatus("Rehacer");
-}
-
-void ofApp::restoreState(const gv::ProjectData& state) {
-	const gv::ProjectData old = project;
-	project = state;
-	undoBase = state;
-	pendingEdit = false;
-	emitters.reset(project.fluid);
-	nodeEditor.reset(false);
-	dirty = true;
-	updateTitle();
-	if (old.outputWidth != state.outputWidth || old.outputHeight != state.outputHeight || old.fluid.quality != state.fluid.quality) {
-		pendingW = project.outputWidth;
-		pendingH = project.outputHeight;
-		applyOutputSize();
-	} else if (old.fluid.seed != state.fluid.seed) {
-		resetSimulation();
-	}
-	applyAnimationNow(); // lo restaurado no cuenta como una edición (autoKey)
-}
-
-void ofApp::clearUndo() {
-	undoStack.clear();
-	redoStack.clear();
-	undoBase = project;
-	pendingEdit = false;
-}
-
-float ofApp::outputAspect() const {
-	return float(std::max(project.outputWidth, 1)) / float(std::max(project.outputHeight, 1));
-}
-
-void ofApp::updateTitle() {
-	std::string name = projectPath.empty() ? "Sin título" : ofFilePath::getFileName(projectPath);
-	ofSetWindowTitle(std::string(gv::kAppName) + " " + gv::kVersion + " - " + name + (dirty ? " *" : ""));
-}
-
-// La simulación vuelve al principio; después se recalcula hasta el fotograma actual (stepSimulation).
-void ofApp::resetSimulation() {
-	fluid.reset(project.fluid.seed);
-	simFrame = 0;
-}
-
-void ofApp::applyOutputSize() {
-	if (!fluid.setup(project.outputWidth, project.outputHeight, project.fluid.quality)) {
-		setStatus(fluid.lastError(), true);
-		return;
-	}
-	resetSimulation();
-	viewerSize = { 0, 0 };
-	setStatus("Salida " + ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight));
-}
-
-//--------------------------------------------------------------
-void ofApp::newProject(bool inkShotsExample) {
-	project = gv::ProjectData();
-	if (inkShotsExample) project.fluid = gv::inkShotsExample(outputAspect());
-	gv::syncFluidGraph(project.graph, project.fluid);
-	emitters.reset(project.fluid);
-	nodeEditor.reset(true);
-	timelineEditor.reset();
-	projectPath.clear();
-	dirty = false;
-	pendingW = project.outputWidth;
-	pendingH = project.outputHeight;
-	frame = 0;
-	viewFit = true;
-	applyOutputSize();
-	applyAnimationNow();
-	clearUndo();
-	updateTitle();
-	setStatus(inkShotsExample ? "Proyecto nuevo desde el ejemplo «Tinta y disparos»" : "Proyecto nuevo");
-}
-
-void ofApp::openProject() {
-	ofFileDialogResult r = ofSystemLoadDialog("Abrir proyecto de GonxoVisual");
-	if (!r.bSuccess) return;
-	gv::ProjectData loaded;
-	std::string error;
-	if (!gv::loadProject(r.getPath(), loaded, error)) {
-		setStatus(error, true);
-		return;
-	}
-	project = loaded;
-	emitters.reset(project.fluid);
-	nodeEditor.reset(true);
-	timelineEditor.reset();
-	projectPath = r.getPath();
-	dirty = false;
-	pendingW = project.outputWidth;
-	pendingH = project.outputHeight;
-	frame = 0;
-	viewFit = true;
-	applyOutputSize();
-	applyAnimationNow();
-	clearUndo();
-	updateTitle();
-	setStatus("Abierto " + projectPath);
-}
-
-void ofApp::saveProject(bool saveAs) {
-	std::string path = projectPath;
-	if (saveAs || path.empty()) {
-		ofFileDialogResult r = ofSystemSaveDialog("proyecto.gonxo", "Guardar proyecto de GonxoVisual");
-		if (!r.bSuccess) return;
-		path = r.getPath();
-		if (ofFilePath::getFileExt(path) != "gonxo") path += ".gonxo";
-	}
-	std::string error;
-	if (!gv::saveProject(path, project, error)) {
-		setStatus(error, true);
-		return;
-	}
-	projectPath = path;
-	dirty = false;
-	updateTitle();
-	setStatus("Guardado " + projectPath);
-}
-
-//--------------------------------------------------------------
-std::string ofApp::exportFolder() const {
-	return project.exportSettings.folder.empty() ? ofToDataPath("renders", true) : project.exportSettings.folder;
-}
-
-void ofApp::startExport(bool sequence) {
-	if (job.active) return;
-	GLint maxSize = 0;
-	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
-	if (project.outputWidth > maxSize || project.outputHeight > maxSize) {
-		setStatus("La tarjeta gráfica no admite " + ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight)
-			+ " (máximo " + ofToString(maxSize) + ")", true);
-		return;
-	}
-	const std::string folder = exportFolder();
-	if (!gv::ensureFolder(folder)) {
-		setStatus("No se pudo crear la carpeta " + folder + ". Elige otra en Propiedades > Exportar.", true);
-		return;
-	}
-	project.exportSettings.name = safeName(project.exportSettings.name);
-	const gv::Timeline& t = project.timeline;
-	job.sequence = sequence;
-	if (sequence) {
-		job.first = project.exportSettings.range == 0 ? t.workStart : 0;
-		job.last = project.exportSettings.range == 0 ? t.workEnd : t.lastFrame();
-	} else {
-		job.first = job.last = frame;
-	}
-	job.next = job.first;
-	job.folder = folder;
-	job.name = project.exportSettings.name;
-	job.lastFile.clear();
-	job.restoreFrame = frame;
-	job.restorePlaying = playing;
-	job.cancel = false;
-	job.saved = job.failed = 0;
-	job.pending.clear();
-	job.maxPending = size_t(std::clamp(int(std::thread::hardware_concurrency()) - 1, 1, 4));
-	ofFboSettings s;
-	s.width = project.outputWidth;
-	s.height = project.outputHeight;
-	s.internalformat = GL_RGBA;
-	s.textureTarget = GL_TEXTURE_2D;
-	s.useDepth = false;
-	s.numSamples = 0;
-	job.fbo.allocate(s);
-	if (!drive.imageConnected) setStatus("Aviso: la Salida no tiene imagen conectada (panel Nodos); las imágenes salen negras", true);
-	// El guardado de imágenes se prepara aquí, antes de comprimir en paralelo.
-	{
-		ofPixels tiny;
-		tiny.allocate(1, 1, OF_PIXELS_RGB);
-		tiny.set(0);
-		ofBuffer buffer;
-		ofSaveImage(tiny, buffer, OF_IMAGE_FORMAT_PNG);
-	}
-	playing = false;
-	resetSimulation(); // siempre desde el fotograma 0: sale igual que en el visor
-	job.startMs = ofGetElapsedTimeMillis();
-	job.active = true;
-	if (sequence) {
-		setStatus("Exportando " + ofToString(job.last - job.first + 1) + " fotogramas (" + ofToString(job.first) + " a "
-			+ ofToString(job.last) + ") en " + folder);
-	}
-}
-
-// Un trozo de la exportación cada vez (unos 30 ms), para que la ventana siga respondiendo.
-void ofApp::exportStep() {
-	while (!job.pending.empty() && job.pending.front().wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-		bool ok = false;
-		try {
-			ok = job.pending.front().get();
-		} catch (...) {
-		}
-		if (ok) ++job.saved;
-		else ++job.failed;
-		job.pending.pop_front();
-	}
-	if (job.cancel || job.next > job.last) {
-		if (job.cancel || job.pending.empty()) finishExport();
-		return;
-	}
-	const uint64_t start = ofGetElapsedTimeMicros();
-	while (job.next <= job.last && !job.cancel) {
-		if (simFrame < job.next) {
-			// Hasta el primer fotograma del rango (y entre uno y otro), la simulación avanza sin guardar.
-			simulateFrame(simFrame);
-			++simFrame;
-			glFinish();
-		} else {
-			if (job.pending.size() >= job.maxPending) break; // esperar a que se guarde alguna
-			const gv::FluidDrive d = driveAt(job.next);
-			renderOutput(job.fbo, d);
-			ofPixels px;
-			job.fbo.readToPixels(px);
-			const std::string file = frameFile(job.folder, job.name, job.next);
-			job.lastFile = file;
-			job.pending.push_back(std::async(std::launch::async, [px = std::move(px), file]() mutable {
-				px.mirror(true, false); // OpenGL guarda las filas de abajo arriba
-				px.setNumChannels(3);
-				return ofSaveImage(px, gv::utf8Path(file));
-			}));
-			++job.next;
-		}
-		if (ofGetElapsedTimeMicros() - start > 30000) break;
-	}
-}
-
-void ofApp::finishExport() {
-	for (auto& f : job.pending) {
-		bool ok = false;
-		try {
-			ok = f.get();
-		} catch (...) {
-		}
-		if (ok) ++job.saved;
-		else ++job.failed;
-	}
-	job.pending.clear();
-	job.active = false;
-	job.fbo.clear();
-	const float secs = float(ofGetElapsedTimeMillis() - job.startMs) / 1000.0f;
-	if (job.failed > 0) {
-		setStatus("No se pudieron guardar " + ofToString(job.failed) + " imágenes en " + job.folder
-			+ " (¿disco lleno o carpeta sin permiso?)", true);
-	}
-	if (job.cancel) {
-		setStatus("Exportación cancelada: " + ofToString(job.saved) + " imágenes guardadas en " + job.folder);
-	} else if (!job.sequence) {
-		if (job.saved > 0) setStatus("Exportado " + job.lastFile);
-	} else {
-		setStatus("Secuencia PNG lista: " + ofToString(job.saved) + " imágenes en " + job.folder + " ("
-			+ ofToString(secs, 1) + " s)");
-	}
-	// El visor vuelve donde estaba (se recalcula hasta ese fotograma).
-	frame = job.restoreFrame;
-	playing = job.restorePlaying;
-	playClock = 0.0;
-}
-
-// Ventana con el progreso de la exportación y el botón Cancelar.
-void ofApp::drawExportProgress() {
-	if (job.active && !ImGui::IsPopupOpen(kExporting)) ImGui::OpenPopup(kExporting);
-	if (!ImGui::BeginPopupModal(kExporting, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return;
-	if (!job.active) {
-		ImGui::CloseCurrentPopup();
-		ImGui::EndPopup();
-		return;
-	}
-	const float barW = std::floor(ImGui::GetFontSize() * 26.0f);
-	const int total = job.last - job.first + 1;
-	const int done = job.next - job.first;
-	const float elapsed = float(ofGetElapsedTimeMillis() - job.startMs) / 1000.0f;
-	if (simFrame < job.first) {
-		ImGui::Text("Preparando la simulación: fotograma %d de %d", simFrame, job.first);
-		ImGui::ProgressBar(job.first > 0 ? float(simFrame) / float(job.first) : 1.0f, ImVec2(barW, 0.0f), "");
-	} else if (job.sequence) {
-		ImGui::Text("Secuencia PNG: %d de %d  (fotograma %d)", std::min(done, total), total, std::min(job.next, job.last));
-		ImGui::ProgressBar(float(done) / float(std::max(total, 1)), ImVec2(barW, 0.0f));
-	} else {
-		ImGui::Text("Fotograma %d", job.first);
-		ImGui::ProgressBar(done > 0 ? 1.0f : 0.5f, ImVec2(barW, 0.0f), "");
-	}
-	if (done > 0 && done < total) {
-		const float left = elapsed / float(done) * float(total - done);
-		ImGui::TextDisabled("Tiempo: %.0f s  ·  quedan unos %.0f s", elapsed, left);
-	} else {
-		ImGui::TextDisabled("Tiempo: %.0f s", elapsed);
-	}
-	ImGui::TextDisabled("%s", job.folder.c_str());
-	ImGui::Spacing();
-	if (ImGui::Button("Cancelar (Esc)", ImVec2(std::floor(ImGui::GetFontSize() * 10.0f), 0.0f))
-		|| ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-		job.cancel = true;
-	}
-	ImGui::EndPopup();
 }

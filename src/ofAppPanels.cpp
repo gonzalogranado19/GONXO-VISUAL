@@ -1,0 +1,508 @@
+// Paneles Propiedades, Proyecto e Información.
+
+#include "ofApp.h"
+#include "ofAppShared.h"
+#include "core/Ui.h"
+#include "core/Version.h"
+#include "imgui_stdlib.h"
+
+#include <algorithm>
+#include <cfloat>
+
+using namespace gvapp;
+using gv::help;
+using gv::tooltip;
+
+namespace {
+
+// Título de una sección del Fluido: con varios Fluidos dice de cuál es. El ### mantiene la sección abierta o
+// cerrada aunque cambie el nombre.
+std::string fluidHeader(const char* title, const gv::Composition& c, const gv::FluidParams& f, const char* id) {
+	std::string s = title;
+	if (c.fluids.size() > 1) s += "  ·  " + f.name;
+	return s + "###" + id;
+}
+
+}
+
+//--------------------------------------------------------------
+void ofApp::drawProperties() {
+	if (panelHidden(kProps)) return;
+	if (!beginPanel(kProps)) {
+		ImGui::End();
+		return;
+	}
+	bool changed = false;
+	ImGui::PushItemWidth(-ImGui::GetFontSize() * 9.0f);
+	if (gv::Composition* c = openedComp()) drawCompProperties(*c, changed);
+	else drawGeneralProperties(changed);
+	drawCommonSections(changed);
+	ImGui::PopItemWidth();
+	if (changed) markChanged();
+	ImGui::End();
+}
+
+// Una composición de nodos: el Fluido que se edita (estilo y ajustes), los emisores y la composición.
+void ofApp::drawCompProperties(gv::Composition& c, bool& changed) {
+	if (!c.fluid(activeFluid)) activeFluid = c.fluids.front().id;
+
+	// Cada sección deja a la izquierda el hueco de los rombos de keyframe (ver core/anim/AnimUi.h).
+	if (ImGui::CollapsingHeader("Fluido###fluido", ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		gv::FluidParams& f = *c.fluid(activeFluid);
+		// Qué Fluido se edita y «+» para añadir otro (como el selector de materiales de Blender).
+		const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+		const float plusW = ImGui::GetFrameHeight();
+		ImGui::SetNextItemWidth(std::max(ImGui::CalcItemWidth() - plusW - spacing, 20.0f));
+		if (ImGui::BeginCombo("##fluido_activo", f.name.c_str())) {
+			for (const auto& x : c.fluids) {
+				if (ImGui::Selectable(x.name.c_str(), x.id == activeFluid)) activeFluid = x.id;
+			}
+			ImGui::EndCombo();
+		}
+		tooltip("El Fluido que se edita aquí. También: clic en su nodo (panel Nodos).");
+		ImGui::SameLine(0.0f, spacing);
+		if (ImGui::Button("+##nuevo_fluido", ImVec2(plusW, 0.0f))) {
+			// Su nodo, debajo del último Fluido.
+			glm::vec2 pos(0.0f);
+			bool any = false;
+			for (const auto& n : c.graph.nodes) {
+				if (n.type != "fluid") continue;
+				pos = any ? glm::vec2(pos.x, std::max(pos.y, n.pos.y + 260.0f)) : n.pos + glm::vec2(0.0f, 260.0f);
+				any = true;
+			}
+			gv::addFluid(c, pos, &f); // f deja de valer
+			activeFluid = c.fluids.back().id;
+			changed = true;
+			setStatus(c.fluids.back().name + " añadido (copia del anterior), encima de lo que ya se veía. "
+				"Elige en cada emisor a qué Fluido va.");
+			return;
+		}
+		tooltip("Añadir otro Fluido: otra simulación con su propio estilo, viscosidad y gravedad (copia del que se edita).\n"
+			"Se pone encima del anterior con un nodo Mezclar imágenes. Para borrarlo: su nodo en el panel Nodos (X).");
+		ImGui::SameLine(0.0f, spacing);
+		ImGui::TextUnformatted("Fluido");
+
+		const std::string before = f.name;
+		ImGui::InputText("Nombre##fluido", &f.name);
+		changed |= f.name != before;
+		if (ImGui::IsItemDeactivated() && f.name.empty()) f.name = c.nextFluidName();
+
+		// Estilo: solo la textura. El color es siempre el de cada emisor.
+		ImGui::SeparatorText("Estilo");
+		const auto& pals = gv::fluidPalettes();
+		float buttonW = ImGui::GetFontSize() * 7.0f;
+		for (const auto& pal : pals) {
+			buttonW = std::max(buttonW, ImGui::CalcTextSize(pal.name.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+		}
+		for (int i = 0; i < int(pals.size()); ++i) {
+			if (i % 3) ImGui::SameLine();
+			const bool sel = f.palette == i;
+			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+			if (ImGui::Button(pals[i].name.c_str(), ImVec2(buttonW, 0))) {
+				gv::applyStyle(f, i);
+				changed = true;
+			}
+			if (sel) ImGui::PopStyleColor();
+		}
+		ImGui::TextDisabled("La textura del líquido. El color lo pone cada emisor.");
+	}
+
+	if (ImGui::CollapsingHeader("Emisores", ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		changed |= emitters.panel(c.emitters, outputAspect());
+	}
+
+	// Los parámetros con cable en el panel Nodos se ven morados, con el valor de cada momento.
+	gv::FluidParams& f = *c.fluid(activeFluid);
+	if (ImGui::CollapsingHeader(fluidHeader("Gravedad", c, f, "gravedad").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		changed |= gv::fluidParamWidget("gravityAngle", f, drive);
+		changed |= gv::fluidParamWidget("gravity", f, drive);
+		changed |= ImGui::Checkbox("Paredes cerradas", &f.closedWalls);
+		help("El líquido no sale de la imagen: choca, resbala por los bordes y se desvanece poco a poco. "
+			"Así el color se acumula en el marco, bueno para el ambilight.");
+	}
+
+	if (ImGui::CollapsingHeader(fluidHeader("Movimiento", c, f, "movimiento").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		for (const char* key : { "speed", "viscosity", "curl", "fade" }) changed |= gv::fluidParamWidget(key, f, drive);
+	}
+
+	if (ImGui::CollapsingHeader(fluidHeader("Superficie", c, f, "superficie").c_str())) {
+		Gutter gutter;
+		if (gv::emissiveStyle(f)) {
+			for (const char* key : { "inkGain", "inkRelief" }) changed |= gv::fluidParamWidget(key, f, drive);
+		} else {
+			for (const char* key : { "shine", "relief", "edge", "metal", "shadow" }) changed |= gv::fluidParamWidget(key, f, drive);
+		}
+		const char* qualities[] = { "Normal", "Alta", "Máxima", "Ultra" };
+		changed |= ImGui::Combo("Calidad", &f.quality, qualities, 4);
+		help("Resolución de la simulación. Cuanto más alta, remolinos más finos y más trabajo para la tarjeta gráfica.");
+	}
+
+	if (ImGui::CollapsingHeader(fluidHeader("Resplandor", c, f, "resplandor").c_str())) {
+		Gutter gutter;
+		for (const char* key : { "glow", "glowRadius", "glowThreshold" }) changed |= gv::fluidParamWidget(key, f, drive);
+	}
+
+	if (ImGui::CollapsingHeader("Composición###composicion", ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		const std::string before = c.name;
+		ImGui::InputText("Nombre##composicion", &c.name);
+		changed |= c.name != before;
+		if (ImGui::IsItemDeactivated() && c.name.empty()) c.name = project.freeCompName();
+		help("Nombre de la composición (panel Proyecto y capas de la composición general).");
+		changed |= gv::backgroundWidget(c, drive);
+		if (ImGui::Button("Nueva variación")) newVariation();
+		tooltip("Cambia la semilla: las gotas y los disparos salen distintos (la animación no cambia).");
+		ImGui::SameLine();
+		ImGui::TextDisabled("Variación #%u", c.seed);
+	}
+}
+
+// La composición general: la capa seleccionada y el fondo.
+void ofApp::drawGeneralProperties(bool& changed) {
+	gv::GeneralComp& g = project.general;
+	if (ImGui::CollapsingHeader("Capa", ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		gv::Layer* l = g.layer(selectedLayer);
+		if (!l) {
+			ImGui::TextWrapped("Selecciona una capa en la línea de tiempo. Para añadir una, arrastra una composición "
+				"desde el panel Proyecto hasta la línea de tiempo o el visor.");
+		} else {
+			ImGui::SeparatorText(l->name.c_str());
+			const uint32_t comp = l->comp;
+			if (ImGui::Button("Abrir su composición")) later([this, comp] { openComposition(comp); });
+			tooltip("Para cambiar sus nodos, sus emisores o sus keyframes (también: doble clic en la capa).");
+
+			gv::animBegin(gv::layerPath(l->id, "opacity"));
+			float pct = l->opacity * 100.0f;
+			if (ImGui::SliderFloat("Opacidad", &pct, 0.0f, 100.0f, "%.0f %%", ImGuiSliderFlags_AlwaysClamp)) {
+				l->opacity = pct / 100.0f;
+				changed = true;
+			}
+			gv::animEnd();
+			help("Cuánto se ve la capa (como la Opacidad de After Effects). El rombo la anima: fundidos de entrada y salida.");
+			int blend = l->blend;
+			const auto& names = gv::blendModeNames();
+			if (ImGui::BeginCombo("Fusión", names[std::clamp(blend, 0, int(names.size()) - 1)].c_str())) {
+				for (int i = 0; i < int(names.size()); ++i) {
+					if (ImGui::Selectable(names[i].c_str(), i == blend) && i != blend) {
+						l->blend = i;
+						changed = true;
+					}
+				}
+				ImGui::EndCombo();
+			}
+			help(gv::blendModeHelp());
+			changed |= ImGui::Checkbox("Visible", &l->visible);
+			ImGui::SameLine();
+			changed |= ImGui::Checkbox("Solo", &l->solo);
+			help("Solo: si alguna capa está en Solo, solo se ven esas (como el Solo de After Effects).");
+
+			ImGui::SeparatorText("Tiempo");
+			const gv::Composition* c = project.comp(l->comp);
+			const int dur = c ? std::max(c->timeline.duration, 1) : 1;
+			int start = l->start;
+			if (ImGui::DragInt("Empieza en", &start, 0.25f)) {
+				const int d = start - l->start;
+				l->start += d;
+				l->in += d;
+				l->out += d;
+				// Sus keyframes se mueven con ella, como al arrastrar la barra.
+				const std::string prefix = gv::layerPath(l->id, "");
+				for (auto& t : g.animation.tracks) {
+					if (t.path.rfind(prefix, 0) != 0) continue;
+					for (auto& k : t.keys) k.frame += d;
+				}
+				changed |= d != 0;
+			}
+			help("Fotograma de la composición general en el que está el fotograma 0 de su composición. "
+				"Arrastrar la barra de la capa hace lo mismo.");
+			int in = l->in;
+			if (ImGui::DragInt("Inicio", &in, 0.25f, l->start, l->out, "%d", ImGuiSliderFlags_AlwaysClamp) && in != l->in) {
+				l->in = in;
+				changed = true;
+			}
+			help("Primer fotograma en el que se ve (recorte, como arrastrar el extremo izquierdo de la barra).");
+			int out = l->out;
+			const int last = l->start + dur - 1;
+			if (ImGui::DragInt("Fin", &out, 0.25f, l->in, last, "%d", ImGuiSliderFlags_AlwaysClamp) && out != l->out) {
+				l->out = out;
+				changed = true;
+			}
+			help("Último fotograma en el que se ve (incluido). No puede pasar del final de su composición.");
+
+			ImGui::SeparatorText("Orden");
+			int index = 0;
+			for (int i = 0; i < int(g.layers.size()); ++i) {
+				if (g.layers[i].id == l->id) index = i;
+			}
+			const uint32_t id = l->id;
+			ImGui::BeginDisabled(index == 0);
+			if (ImGui::Button("Subir")) {
+				std::swap(g.layers[index], g.layers[index - 1]);
+				changed = true;
+			}
+			ImGui::EndDisabled();
+			tooltip("Encima de la capa de arriba (Ctrl+] en la línea de tiempo).");
+			ImGui::SameLine();
+			ImGui::BeginDisabled(index + 1 >= int(g.layers.size()));
+			if (ImGui::Button("Bajar")) {
+				std::swap(g.layers[index], g.layers[index + 1]);
+				changed = true;
+			}
+			ImGui::EndDisabled();
+			tooltip("Debajo de la capa de abajo (Ctrl+[ en la línea de tiempo).");
+			ImGui::SameLine();
+			if (ImGui::Button("Borrar capa")) {
+				later([this, id] {
+					project.removeLayer(id);
+					markChanged();
+					setStatus("Capa borrada (Ctrl+Z la recupera)");
+				});
+			}
+		}
+	}
+	if (ImGui::CollapsingHeader("Composición general", ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		changed |= gv::colorEdit("Fondo##general", g.background);
+		help("Color detrás de todas las capas. Las composiciones no ponen su propio Fondo cuando son capas: "
+			"fuera del líquido se ve lo de debajo.");
+		ImGui::TextDisabled("%d %s · la primera de la lista es la de arriba", int(g.layers.size()), g.layers.size() == 1 ? "capa" : "capas");
+	}
+}
+
+// Secciones de siempre: Salida, Exportar y Simulación.
+void ofApp::drawCommonSections(bool& changed) {
+	if (ImGui::CollapsingHeader("Salida", ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		if (ImGui::BeginCombo("Preajuste", "Elegir...")) {
+			for (const auto& p : kOutputPresets) {
+				if (ImGui::Selectable(p.label)) {
+					pendingW = p.w;
+					pendingH = p.h;
+				}
+			}
+			ImGui::EndCombo();
+		}
+		ImGui::InputInt("Ancho (px)", &pendingW, 0, 0);
+		ImGui::InputInt("Alto (px)", &pendingH, 0, 0);
+		pendingW = ofClamp(pendingW, 16, 16384);
+		pendingH = ofClamp(pendingH, 16, 16384);
+		const bool differs = pendingW != project.outputWidth || pendingH != project.outputHeight;
+		ImGui::BeginDisabled(!differs);
+		if (ImGui::Button("Aplicar resolución")) {
+			project.outputWidth = pendingW;
+			project.outputHeight = pendingH;
+			changed = true;
+			applyOutputSize();
+		}
+		ImGui::EndDisabled();
+		help("La misma para todas las composiciones del proyecto.");
+	}
+
+	if (ImGui::CollapsingHeader("Exportar", ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		drawExportSection();
+	}
+
+	if (ImGui::CollapsingHeader("Simulación", ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		if (ImGui::Button(playing ? "Parar" : "Reproducir")) togglePlay();
+		tooltip("Espacio");
+		ImGui::SameLine();
+		if (ImGui::Button("Ir al inicio")) {
+			if (frame == timeline().workStart) resetSimulation();
+			goToFrame(timeline().workStart);
+		}
+		tooltip("Vuelve al inicio del área de trabajo (R). Si ya está ahí, la simulación empieza de nuevo.");
+	}
+}
+
+// Sección Exportar: carpeta, nombre, rango y los botones de exportar.
+void ofApp::drawExportSection() {
+	gv::ExportSettings& x = project.exportSettings;
+	const gv::Timeline& t = timeline();
+	bool changed = false;
+
+	ImGui::TextDisabled("Exporta lo abierto: %s", openName().c_str());
+	changed |= ImGui::InputTextWithHint("Carpeta", "data/renders del programa", &x.folder);
+	help("Dónde se guardan las imágenes. Pulsa «Elegir...» o escribe la ruta. Si la carpeta no existe, se crea.");
+	if (ImGui::Button("Elegir...")) {
+		const std::string chosen = gv::chooseFolder("Carpeta para la secuencia PNG", exportFolder());
+		if (!chosen.empty()) {
+			x.folder = chosen;
+			changed = true;
+		}
+	}
+	tooltip("Elegir la carpeta con la ventana de Windows");
+	ImGui::SameLine();
+	if (ImGui::Button("Abrir carpeta")) {
+		if (!gv::ensureFolder(exportFolder()) || !gv::openFolder(exportFolder())) setStatus("No se pudo abrir " + exportFolder(), true);
+	}
+	tooltip("Abre la carpeta en el Explorador de Windows");
+
+	changed |= ImGui::InputText("Nombre", &x.name);
+	if (ImGui::IsItemDeactivatedAfterEdit()) x.name = safeName(x.name);
+	help("Los archivos salen como nombre_0000.png, nombre_0001.png... con el número de fotograma.\n"
+		"Si ya hay archivos con el mismo nombre en la carpeta, se sustituyen.");
+
+	const char* ranges[] = { "Área de trabajo", "Toda la línea de tiempo" };
+	changed |= ImGui::Combo("Rango", &x.range, ranges, 2);
+	help("Área de trabajo: la barra de encima de la línea de tiempo (Inicio y Fin). Toda: del fotograma 0 al último.");
+	const int first = x.range == 0 ? t.workStart : 0;
+	const int last = x.range == 0 ? t.workEnd : t.lastFrame();
+	const int n = last - first + 1;
+	const std::string name = safeName(x.name);
+	ImGui::TextDisabled("%d imágenes · %.2f s a %d fps · %d x %d", n, n / float(std::max(t.fps, 1)), t.fps,
+		project.outputWidth, project.outputHeight);
+	ImGui::TextDisabled("%s_%04d.png ... %s_%04d.png", name.c_str(), first, name.c_str(), last);
+
+	if (ImGui::Button("Exportar secuencia PNG", ImVec2(-FLT_MIN, 0))) startExport(true);
+	tooltip("Calcula la simulación desde el fotograma 0 y guarda cada fotograma del rango a la resolución de salida (Ctrl+F12).");
+	if (ImGui::Button("Exportar fotograma actual", ImVec2(-FLT_MIN, 0))) startExport(false);
+	tooltip("Guarda solo el fotograma actual, con el nombre que tendría en la secuencia (F12).");
+	if (changed) markChanged();
+}
+
+//--------------------------------------------------------------
+// Panel Proyecto, como el de After Effects: las composiciones del proyecto. Doble clic abre; arrastrar una
+// hasta la línea de tiempo (o el visor) de la composición general la añade como capa.
+void ofApp::drawProject() {
+	if (!projectDocked || panelHidden(kProject)) return; // hasta saber dónde acoplarlo (ver dockProjectPanel)
+	if (!beginPanel(kProject)) {
+		ImGui::End();
+		return;
+	}
+	if (ImGui::Button("Nueva")) ImGui::OpenPopup("nueva_composicion");
+	tooltip("Composición nueva, con un Fluido y sus emisores. Se abre para editarla.");
+	if (ImGui::BeginPopup("nueva_composicion")) {
+		if (ImGui::MenuItem("Composición nueva")) later([this] { newComposition(false); });
+		if (ImGui::MenuItem("Desde el ejemplo «Tinta y disparos»")) later([this] { newComposition(true); });
+		ImGui::EndPopup();
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Importar...")) later([this] { importComposition(); });
+	tooltip("Añade una composición guardada como archivo (.gonxocomp), por ejemplo de otro proyecto.");
+
+	ImGui::BeginChild("composiciones", ImVec2(0, 0), ImGuiChildFlags_Borders);
+	const float infoX = ImGui::GetContentRegionAvail().x;
+	const auto rightInfo = [&](const std::string& text) {
+		const float w = ImGui::CalcTextSize(text.c_str()).x;
+		ImGui::SameLine(std::max(infoX - w, ImGui::GetCursorPosX() + 8.0f));
+		ImGui::TextDisabled("%s", text.c_str());
+	};
+
+	// La composición general, arriba del todo.
+	{
+		ImGui::PushID("general");
+		if (ImGui::Selectable("Composición general", generalOpen(), ImGuiSelectableFlags_AllowDoubleClick)) {
+			projectSelected = 0;
+			if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) later([this] { openComposition(0); });
+		}
+		tooltip("Las composiciones como capas en el tiempo, como en After Effects. Doble clic: abrirla.");
+		const size_t n = project.general.layers.size();
+		rightInfo(ofToString(n) + (n == 1 ? " capa" : " capas"));
+		ImGui::PopID();
+	}
+	ImGui::Separator();
+
+	uint32_t toDelete = 0, toDuplicate = 0, toSave = 0;
+	for (auto& c : project.comps) {
+		const uint32_t id = c.id;
+		ImGui::PushID(int(id));
+		if (renamingComp == id) {
+			if (renameFocus) {
+				ImGui::SetKeyboardFocusHere();
+				renameFocus = false;
+			}
+			ImGui::SetNextItemWidth(-FLT_MIN);
+			const std::string before = c.name;
+			ImGui::InputText("##nombre", &c.name, ImGuiInputTextFlags_AutoSelectAll);
+			if (c.name != before) markChanged();
+			if (ImGui::IsItemDeactivated()) {
+				if (c.name.empty()) c.name = project.freeCompName();
+				renamingComp = 0;
+			}
+		} else {
+			const bool sel = openComp == id || projectSelected == id;
+			if (ImGui::Selectable(c.name.c_str(), sel, ImGuiSelectableFlags_AllowDoubleClick)) {
+				projectSelected = id;
+				if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) later([this, id] { openComposition(id); });
+			}
+			// Arrastrar: la composición como capa.
+			if (ImGui::BeginDragDropSource()) {
+				ImGui::SetDragDropPayload("GV_COMP", &id, sizeof(id));
+				ImGui::Text("%s", c.name.c_str());
+				ImGui::TextDisabled("Suéltala en la línea de tiempo (o el visor) de la composición general");
+				ImGui::EndDragDropSource();
+			}
+			tooltip("Doble clic: abrirla. Arrástrala a la composición general para usarla como capa. Clic derecho: menú.");
+			if (ImGui::BeginPopupContextItem("menu")) {
+				ImGui::TextDisabled("%s", c.name.c_str());
+				ImGui::Separator();
+				if (ImGui::MenuItem("Abrir")) later([this, id] { openComposition(id); });
+				if (ImGui::MenuItem("Añadir a la composición general")) {
+					const auto it = compFrames.find(0);
+					const int at = generalOpen() ? frame : (it == compFrames.end() ? 0 : it->second);
+					later([this, id, at] { addLayer(id, at); });
+				}
+				if (ImGui::MenuItem("Cambiar nombre")) {
+					renamingComp = id;
+					renameFocus = true;
+				}
+				if (ImGui::MenuItem("Duplicar")) toDuplicate = id;
+				if (ImGui::MenuItem("Guardar como archivo...")) toSave = id;
+				ImGui::Separator();
+				if (ImGui::MenuItem("Borrar", nullptr, false, project.comps.size() > 1)) toDelete = id;
+				if (project.comps.size() <= 1) tooltip("Un proyecto siempre tiene al menos una composición.");
+				else tooltip("Borra la composición y sus capas de la composición general (Ctrl+Z la recupera).");
+				ImGui::EndPopup();
+			}
+			const size_t nf = c.fluids.size();
+			char info[64];
+			std::snprintf(info, sizeof(info), "%d %s · %.1f s", int(nf), nf == 1 ? "Fluido" : "Fluidos",
+				c.timeline.duration / float(std::max(c.timeline.fps, 1)));
+			rightInfo(info);
+		}
+		ImGui::PopID();
+	}
+	ImGui::Spacing();
+	ImGui::TextDisabled("Arrastra una composición a la composición general\npara usarla como capa.");
+	ImGui::EndChild();
+	ImGui::End();
+
+	if (toDuplicate) later([this, toDuplicate] { duplicateComposition(toDuplicate); });
+	if (toSave) later([this, toSave] { saveCompositionAs(toSave); });
+	if (toDelete) later([this, toDelete] { deleteComposition(toDelete); });
+}
+
+//--------------------------------------------------------------
+void ofApp::drawInfo() {
+	if (panelHidden(kInfo)) return;
+	if (!beginPanel(kInfo)) {
+		ImGui::End();
+		return;
+	}
+	if (const gv::Composition* c = openedComp()) {
+		const gv::CompPlayer& p = compPlayer(c->id);
+		const glm::ivec2 s = p.simSize(), d = p.dyeSize();
+		ImGui::TextDisabled("%s %s  ·  %s  ·  %d %s  ·  simulación %dx%d  ·  tinta %dx%d  ·  visor %dx%d  ·  %.0f fps  ·  fotograma %d (%.2f s)",
+			gv::kAppName, gv::kVersion, c->name.c_str(), int(c->fluids.size()), c->fluids.size() == 1 ? "Fluido" : "Fluidos",
+			s.x, s.y, d.x, d.y, viewerSize.x, viewerSize.y, ofGetFrameRate(), frame, timeline().seconds(frame));
+	} else {
+		ImGui::TextDisabled("%s %s  ·  Composición general  ·  %d capas (%d se ven ahora)  ·  visor %dx%d  ·  %.0f fps  ·  fotograma %d (%.2f s)",
+			gv::kAppName, gv::kVersion, int(project.general.layers.size()), int(activeLayers(project.general, frame).size()),
+			viewerSize.x, viewerSize.y, ofGetFrameRate(), frame, timeline().seconds(frame));
+	}
+	ImGui::Separator();
+	ImGui::BeginChild("mensajes");
+	for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
+		if (it->error) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", it->text.c_str());
+		else ImGui::TextUnformatted(it->text.c_str());
+	}
+	ImGui::EndChild();
+	ImGui::End();
+}
