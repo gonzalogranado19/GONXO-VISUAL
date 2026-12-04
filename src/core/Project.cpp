@@ -105,6 +105,9 @@ ofJson projectToJson(const ProjectData& d) {
 		{ "seed", f.seed }, { "quality", f.quality },
 	};
 	j["graph"] = graphToJson(d.graph);
+	j["timeline"] = timelineToJson(d.timeline);
+	j["animation"] = animationToJson(d.animation);
+	j["export"] = { { "folder", d.exportSettings.folder }, { "name", d.exportSettings.name }, { "range", d.exportSettings.range } };
 	return j;
 }
 
@@ -187,6 +190,17 @@ bool loadProject(const std::string& path, ProjectData& d, std::string& error) {
 		// todo conectado: el proyecto se ve igual que antes.
 		if (j.contains("graph")) out.graph = graphFromJson(j["graph"]);
 		syncFluidGraph(out.graph, out.fluid);
+		// Formato 5 (v0.5): línea de tiempo, keyframes y exportación. Sin ellos: 25 fps, 30 s y sin animación.
+		if (j.contains("timeline")) out.timeline = timelineFromJson(j["timeline"]);
+		if (j.contains("animation")) out.animation = animationFromJson(j["animation"]);
+		FluidAnimHost host(out.fluid);
+		out.animation.removeTracks([&](const std::string& path) { return !host.exists(path); });
+		if (j.contains("export") && j["export"].is_object()) {
+			const ofJson& x = j["export"];
+			out.exportSettings.folder = x.value("folder", out.exportSettings.folder);
+			out.exportSettings.name = x.value("name", out.exportSettings.name);
+			out.exportSettings.range = std::clamp(x.value("range", out.exportSettings.range), 0, 1);
+		}
 		d = out;
 	} catch (const std::exception& e) {
 		error = std::string("El proyecto tiene datos que no se entienden: ") + e.what();
