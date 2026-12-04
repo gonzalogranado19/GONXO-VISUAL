@@ -22,6 +22,17 @@ const char* kProps = "Propiedades";
 const char* kInfo = "Información";
 const char* kTimeline = "Línea de tiempo";
 const char* kExporting = "Exportando###exportando";
+const char* const kPanels[] = { kViewer, kNodes, kProps, kTimeline, kInfo };
+
+// Panel que hay bajo el ratón (o nullptr). Sube desde la ventana bajo el ratón (puede ser una hija del panel).
+const char* hoveredPanel() {
+	for (ImGuiWindow* w = GImGui->HoveredWindow; w; w = w->ParentWindow) {
+		for (const char* p : kPanels) {
+			if (std::strcmp(w->Name, p) == 0) return p;
+		}
+	}
+	return nullptr;
+}
 
 using gv::help;
 using gv::tooltip;
@@ -81,6 +92,9 @@ void ofApp::setup() {
 
 	gui.setup(nullptr, false, ImGuiConfigFlags_DockingEnable, true);
 	ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
+	// Línea entre paneles más ancha (era de 2 píxeles), para agarrarla bien y cambiar el tamaño de los paneles,
+	// como el borde entre áreas de Blender. Se pinta oscura y se ilumina al pasar el ratón (ver draw).
+	ImGui::GetStyle().DockingSeparatorSize = 5.0f;
 
 	// Tipos de nodo: los de control (núcleo) y los del módulo de fluidos.
 	nodeTypes.add(gv::coreNodeTypes());
@@ -274,10 +288,15 @@ void ofApp::draw() {
 
 	gui.begin();
 	drawMenuBar();
+	// El fondo de la zona de paneles solo se ve en las líneas entre ellos: más oscuro, para que se distingan.
+	const ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(bg.x * 0.4f, bg.y * 0.4f, bg.z * 0.4f, 1.0f));
 	const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
-	if (!layoutChecked) {
-		buildDefaultLayout(dockspace);
+	ImGui::PopStyleColor();
+	if (!layoutChecked || resetLayout) {
+		buildDefaultLayout(dockspace, resetLayout);
 		layoutChecked = true;
+		resetLayout = false;
 	}
 	dockNodesPanel(dockspace);
 	dockTimelinePanel(dockspace);
@@ -360,6 +379,13 @@ void ofApp::globalShortcuts() {
 		redo();
 		return;
 	}
+	// Ctrl+Espacio: el panel bajo el ratón a pantalla completa, o volver a todos los paneles (como en Blender).
+	if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Space)) {
+		const char* p = hoveredPanel();
+		if (maximized.empty() && !p) setStatus("Pon el ratón sobre un panel y pulsa Ctrl+Espacio para verlo a pantalla completa");
+		else toggleMaximize(p);
+		return;
+	}
 	const gv::Timeline& t = project.timeline;
 	const bool noMods = io.KeyMods == ImGuiMod_None;
 	if (ImGui::IsKeyChordPressed(ImGuiKey_Space)) {
@@ -403,9 +429,9 @@ void ofApp::globalShortcuts() {
 }
 
 //--------------------------------------------------------------
-void ofApp::buildDefaultLayout(ImGuiID dockspace) {
+void ofApp::buildDefaultLayout(ImGuiID dockspace, bool force) {
 	ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
-	if (node && node->IsSplitNode()) return; // ya hay una distribución guardada (imgui.ini)
+	if (!force && node && node->IsSplitNode()) return; // ya hay una distribución guardada (imgui.ini)
 	ImGui::DockBuilderRemoveNode(dockspace);
 	ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
 	ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
@@ -455,6 +481,27 @@ void ofApp::dockTimelinePanel(ImGuiID dockspace) {
 	ImGui::DockBuilderSplitNode(info->DockNode->ID, ImGuiDir_Left, 0.70f, &left, &right);
 	ImGui::DockBuilderDockWindow(kTimeline, left);
 	ImGui::DockBuilderFinish(dockspace);
+}
+
+// Panel maximizado (Ctrl+Espacio, como en Blender): se dibuja en una ventana propia que ocupa toda la zona de
+// paneles. Los demás paneles no se dibujan; ImGui guarda su hueco y vuelven a su sitio al salir.
+bool ofApp::beginPanel(const char* name, ImGuiWindowFlags flags) {
+	if (maximized != name) return ImGui::Begin(name, nullptr, flags);
+	const ImGuiViewport* vp = ImGui::GetMainViewport();
+	ImGui::SetNextWindowPos(vp->WorkPos);
+	ImGui::SetNextWindowSize(vp->WorkSize);
+	const std::string title = std::string(name) + "   (Ctrl+Espacio: volver a todos los paneles)###maximizado";
+	return ImGui::Begin(title.c_str(), nullptr, flags | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove
+		| ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+}
+
+void ofApp::toggleMaximize(const char* name) {
+	if (!maximized.empty() || !name) {
+		maximized.clear();
+	} else {
+		maximized = name;
+		setStatus(std::string(name) + " a pantalla completa. Ctrl+Espacio (o Ventana) vuelve a todos los paneles.");
+	}
 }
 
 //--------------------------------------------------------------
@@ -517,6 +564,26 @@ void ofApp::drawMenuBar() {
 		tooltip("Cambia la semilla: las gotas y los disparos salen distintos (la animación no cambia).");
 		ImGui::EndMenu();
 	}
+	// Ventana, como en Blender y After Effects: paneles a pantalla completa y distribución.
+	if (ImGui::BeginMenu("Ventana")) {
+		ImGui::TextDisabled("Pantalla completa (Ctrl+Espacio con el ratón encima)");
+		for (const char* p : kPanels) {
+			if (ImGui::MenuItem(p, nullptr, maximized == p)) {
+				if (maximized == p) maximized.clear();
+				else maximized = p;
+			}
+		}
+		if (ImGui::MenuItem("Ver todos los paneles", "Ctrl+Espacio", false, !maximized.empty())) maximized.clear();
+		ImGui::Separator();
+		if (ImGui::MenuItem("Restablecer distribución")) {
+			maximized.clear();
+			resetLayout = true;
+			setStatus("Paneles colocados como al principio");
+		}
+		tooltip("Vuelve a colocar los paneles como al principio.\n"
+			"Para hacer un panel más grande o más pequeño, arrastra la línea oscura que lo separa del de al lado.");
+		ImGui::EndMenu();
+	}
 	if (ImGui::BeginMenu("Ayuda")) {
 		if (ImGui::MenuItem("Acerca de GonxoVisual")) showAbout = true;
 		ImGui::EndMenu();
@@ -526,8 +593,9 @@ void ofApp::drawMenuBar() {
 
 //--------------------------------------------------------------
 void ofApp::drawViewer() {
+	if (panelHidden(kViewer)) return;
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-	const bool open = ImGui::Begin(kViewer, nullptr, ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+	const bool open = beginPanel(kViewer, ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 	ImGui::PopStyleVar();
 	if (!open) {
 		ImGui::End();
@@ -707,9 +775,9 @@ void ofApp::drawViewer() {
 
 //--------------------------------------------------------------
 void ofApp::drawNodes() {
-	if (!nodesDocked) return; // hasta saber dónde acoplarlo (ver dockNodesPanel)
+	if (!nodesDocked || panelHidden(kNodes)) return; // hasta saber dónde acoplarlo (ver dockNodesPanel)
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-	const bool open = ImGui::Begin(kNodes, nullptr, ImGuiWindowFlags_MenuBar);
+	const bool open = beginPanel(kNodes, ImGuiWindowFlags_MenuBar);
 	ImGui::PopStyleVar();
 	if (!open) {
 		ImGui::End();
@@ -728,8 +796,8 @@ void ofApp::drawNodes() {
 
 //--------------------------------------------------------------
 void ofApp::drawTimeline() {
-	if (!timelineDocked) return; // hasta saber dónde acoplarla (ver dockTimelinePanel)
-	const bool open = ImGui::Begin(kTimeline, nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+	if (!timelineDocked || panelHidden(kTimeline)) return; // hasta saber dónde acoplarla (ver dockTimelinePanel)
+	const bool open = beginPanel(kTimeline, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 	if (!open) {
 		ImGui::End();
 		return;
@@ -745,7 +813,8 @@ void ofApp::drawTimeline() {
 
 //--------------------------------------------------------------
 void ofApp::drawProperties() {
-	if (!ImGui::Begin(kProps)) {
+	if (panelHidden(kProps)) return;
+	if (!beginPanel(kProps)) {
 		ImGui::End();
 		return;
 	}
@@ -925,7 +994,8 @@ void ofApp::drawExportSection() {
 
 //--------------------------------------------------------------
 void ofApp::drawInfo() {
-	if (!ImGui::Begin(kInfo)) {
+	if (panelHidden(kInfo)) return;
+	if (!beginPanel(kInfo)) {
 		ImGui::End();
 		return;
 	}

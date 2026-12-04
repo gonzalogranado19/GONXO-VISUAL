@@ -32,7 +32,12 @@ private:
 	void drawNodes();
 	void drawTimeline();
 	void drawExportProgress();
-	void buildDefaultLayout(ImGuiID dockspace);
+	void buildDefaultLayout(ImGuiID dockspace, bool force = false);
+	// Paneles: con uno maximizado (Ctrl+Espacio, como en Blender) los demás no se dibujan y vuelven a su sitio
+	// al salir. beginPanel = ImGui::Begin del panel (o de la ventana maximizada); panelHidden: no llamar a nada.
+	bool beginPanel(const char* name, ImGuiWindowFlags flags = 0);
+	bool panelHidden(const char* name) const { return !maximized.empty() && maximized != name; }
+	void toggleMaximize(const char* name);
 	void dockNodesPanel(ImGuiID dockspace);
 	void dockTimelinePanel(ImGuiID dockspace);
 	void globalShortcuts();
@@ -133,6 +138,8 @@ private:
 	std::string projectPath;
 	bool dirty = false;
 	bool layoutChecked = false;
+	bool resetLayout = false;   // Ventana > Restablecer distribución (se hace al principio del fotograma siguiente)
+	std::string maximized;      // panel a pantalla completa (vacío = distribución normal)
 	bool showAbout = false;
 	int pendingW = 1920, pendingH = 1080;
 	uint64_t lastFrameMs = 0;
