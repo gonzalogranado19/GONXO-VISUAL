@@ -32,10 +32,38 @@ o `compilar.bat` una vez), elegir **Release** y **x64** y pulsar F5.
 
 | Tecla | Acción |
 | --- | --- |
-| Espacio | Pausa / continuar |
-| R | Reiniciar la simulación |
+| Espacio | Reproducir / parar |
+| ← / → | Fotograma anterior / siguiente |
+| ↑ / ↓ (o K / J) | Keyframe siguiente / anterior |
+| Mayús+← / Mayús+→ | Inicio / fin del área de trabajo |
+| R | Ir al inicio (otra vez: reiniciar la simulación) |
+| Ctrl+K | Ajustes de la línea de tiempo (fps, duración, área de trabajo, bucle) |
+| F12 / Ctrl+F12 | Exportar el fotograma actual / la secuencia PNG |
 | Ctrl+N / Ctrl+O / Ctrl+S | Nuevo / abrir / guardar proyecto (`.gonxo`) |
 | Ctrl+Z / Ctrl+Mayús+Z | Deshacer / rehacer |
+
+Keyframes, como en Blender y After Effects: en Propiedades, el rombo a la izquierda de cada parámetro (o I con
+el ratón encima) pone un keyframe en el fotograma actual; Alt+I lo quita. Verde = animado, amarillo = keyframe en
+este fotograma. Cambiar un parámetro animado crea su keyframe solo. I en el visor anima la posición del emisor
+seleccionado.
+
+Línea de tiempo (panel de abajo, con el ratón encima):
+
+| Tecla | Acción |
+| --- | --- |
+| Clic / arrastrar en la regla | Mover el cabezal |
+| Clic / rectángulo / Mayús+clic | Seleccionar keyframes / añadir a la selección |
+| Arrastrar | Mover los keyframes seleccionados |
+| X o Supr | Borrar |
+| F9 / Mayús+F9 / Ctrl+Mayús+F9 | Suavizado (Easy Ease) / de entrada / de salida |
+| Ctrl+Alt+H | Mantener (Hold) |
+| A / Alt+A | Seleccionar todo / nada |
+| B / N | Inicio / fin del área de trabajo en el fotograma actual |
+| Rueda / Ctrl+rueda / Mayús+rueda | Zoom / desplazar en el tiempo / subir y bajar |
+| Botón central / Inicio | Mover la vista / encuadrar todo |
+
+Visor: rueda para acercar o alejar hacia el ratón, botón central para mover la imagen, Inicio para ajustar
+(o la lista de zoom de la cabecera: Ajustar, 25 %… 400 %).
 
 Emisores (con el ratón sobre el visor, como en Blender):
 
@@ -70,7 +98,9 @@ Para empezar rápido con tinta de colores: **Archivo → Nuevo desde ejemplo →
 (estilo Tinta luminosa con resplandor, un emisor de disparos y paredes cerradas).
 
 Los paneles se pueden arrastrar y acoplar donde quieras; la distribución se recuerda.
-Los PNG exportados se guardan en `bin\data\renders`.
+Exportar (sección de Propiedades): elige la carpeta con **Elegir…**, el nombre y el rango (área de trabajo o
+toda la línea de tiempo) y pulsa **Exportar secuencia PNG**: salen `nombre_0000.png`, `nombre_0001.png`… a la
+resolución de salida. Sin carpeta elegida, se guardan en `bin\data\renders`.
 
 ## Estructura
 

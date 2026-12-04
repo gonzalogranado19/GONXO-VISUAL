@@ -64,4 +64,7 @@ v0.2 – emisores en el visor (`docs/plan-v0.2.md`): hecha en la rama `feature/e
 v0.3 – tinta y disparos (`docs/plan-v0.3.md`): hecha en la rama `feature/tinta-disparos`.
 v0.4 – editor de nodos (`docs/plan-v0.4.md`): hecha en la rama `feature/editor-nodos` (formato 4). Panel Nodos como
 Blender; osciladores y otros nodos de control mueven cualquier parámetro del fluido o de un emisor.
-**Siguiente: v0.5 – línea de tiempo con keyframes** (falta su plan), y render de secuencia/vídeo 6K.
+v0.5 – línea de tiempo, zoom del visor y secuencia PNG (`docs/plan-v0.5.md`): hecha en la rama
+`feature/linea-tiempo` (formato 5). Keyframes con rombo/I en Propiedades (`src/core/anim/`), simulación con pasos
+fijos por fotograma (determinista), exportación PNG en la carpeta elegida (`src/core/WinFiles.*`, rutas UTF-8).
+**Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, ambilight o audio).

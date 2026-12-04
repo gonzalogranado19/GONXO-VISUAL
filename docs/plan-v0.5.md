@@ -38,8 +38,11 @@ fotograma a fotograma en la carpeta que elija Gonzalo.
 
 - La simulación avanza fotograma a fotograma con pasos fijos (1/fps, en subpasos de 1/60 s como mucho).
   El mismo fotograma sale siempre igual: en el visor, al volver a él y en la exportación.
-- **Espacio** reproduce o para; **← / →** fotograma anterior o siguiente; **↑ / ↓** keyframe anterior o
-  siguiente; **Mayús+← / Mayús+→** inicio o fin del área de trabajo; **R** vuelve al inicio.
+- **Espacio** reproduce o para; **← / →** fotograma anterior o siguiente; **↑ / ↓** keyframe siguiente o
+  anterior (como en Blender; también **K / J**); **Mayús+← / Mayús+→** inicio o fin del área de trabajo;
+  **R** vuelve al inicio (y, si ya está en él, reinicia la simulación).
+- Menú **Reproducción** en la barra de arriba: reproducir/parar, ir al inicio, fotograma y keyframe anterior o
+  siguiente, Ajustes de la línea de tiempo, Bucle y Nueva variación.
 - Ir hacia atrás obliga a recalcular desde el fotograma 0: el visor muestra «Calculando…» mientras tanto.
 - Si la tarjeta no llega, la reproducción va más lenta pero no se salta fotogramas.
 - Al arrancar el programa se reproduce en bucle, como hasta ahora.
@@ -53,10 +56,12 @@ fotograma a fotograma en la carpeta que elija Gonzalo.
 ## 5. Exportar
 
 - Sección **Exportar** en Propiedades:
-  - **Carpeta** con botón **Elegir…** (ventana de Windows para elegir carpeta) y **Abrir** (la abre en el Explorador).
+  - **Carpeta** con botón **Elegir…** (ventana de Windows para elegir carpeta) y **Abrir carpeta** (en el Explorador).
   - **Nombre**: los archivos salen como `nombre_0000.png`, con el número de fotograma.
   - **Rango**: área de trabajo o toda la línea de tiempo; se ve cuántas imágenes y cuántos segundos son.
-  - **Exportar secuencia PNG** (Ctrl+F12, como Blender) y **Exportar fotograma actual** (F12).
+  - **Exportar secuencia PNG** (Ctrl+F12, como Blender) y **Exportar fotograma actual** (F12), que lo guarda
+    con el nombre que tendría en la secuencia (y sale idéntico).
+  - Si la carpeta no existe, se crea. Las rutas con tildes y «ñ» funcionan.
 - La exportación recalcula desde el fotograma 0 y guarda cada fotograma a la resolución de salida.
   Ventana con barra de progreso, tiempo restante y **Cancelar** (Esc). Los PNG se comprimen en paralelo.
 - Los archivos con el mismo nombre se sustituyen.

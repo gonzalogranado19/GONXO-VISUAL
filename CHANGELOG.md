@@ -47,6 +47,29 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
   osciladores vuelvan a empezar igual.
 - Emisores de disparos: «Número de disparos» (0 = sin fin; 1 = un único disparo) y «Empieza a los» (segundo
   del primer disparo, contando desde que empieza la simulación). Al reiniciar con R salen igual.
+- Línea de tiempo (v0.5), como la de After Effects y Blender, en un panel abajo: reproducir/parar, fotograma a
+  fotograma, ir al inicio o al final, fotograma actual y segundos, regla con cabezal azul y área de trabajo
+  (Inicio y Fin, con asas; B y N la ponen en el fotograma actual).
+- Ajustes de la línea de tiempo (Ctrl+K, como Ajustes de composición): fotogramas por segundo (12 a 60),
+  duración en fotogramas o segundos, área de trabajo y Bucle. Al cambiar los fps, todo conserva sus segundos.
+  Por defecto: 25 fps y 30 segundos.
+- Keyframes en cualquier parámetro del fluido o de un emisor: rombo a la izquierda de cada parámetro en
+  Propiedades (clic o I añade, Alt+I quita, clic derecho: menú). Verde = animado, amarillo = keyframe aquí.
+  Como en After Effects, cambiar un parámetro animado crea o actualiza su keyframe. I en el visor anima la
+  posición del emisor seleccionado.
+- En la línea de tiempo: una fila por parámetro animado, agrupadas (Fluido, Emisor 1…) y con Resumen; clic y
+  rectángulo para seleccionar, arrastrar para mover, X/Supr borrar, F9 suavizado (Easy Ease), Mayús+F9 y
+  Ctrl+Mayús+F9 de entrada y de salida, Ctrl+Alt+H mantener (Hold), menú con clic derecho. La forma del
+  keyframe dice cómo es (rombo lineal, redondo suavizado, cuadrado mantener). Rueda: zoom en el tiempo.
+- Atajos de reproducción: Espacio, ← / →, ↑ / ↓ (o K / J) keyframe siguiente o anterior, Mayús+← / → inicio o
+  fin del área de trabajo, R inicio. Nuevo menú Reproducción.
+- Reproducción determinista: el mismo fotograma sale siempre igual, en el visor, al volver a él y al exportar.
+  Ir hacia atrás recalcula desde el principio («Calculando…»).
+- Zoom del visor: rueda hacia el ratón, botón central para mover, Inicio para ajustar, y lista Ajustar / 25 % /
+  50 % / 100 % / 200 % / 400 %. Con zoom se dibuja a la resolución de la pantalla: no pierde nitidez.
+- Sección Exportar en Propiedades: carpeta (Elegir… con la ventana de Windows, o escribiéndola; se crea si no
+  existe; admite tildes y «ñ»), Abrir carpeta, nombre y rango (área de trabajo o todo). Exportar secuencia PNG
+  (Ctrl+F12) con barra de progreso, tiempo restante y Cancelar (Esc); los PNG se guardan en paralelo.
 
 ### Cambiado
 - Los emisores sustituyen a «Fuentes de líquido» (número de fuentes, dirección, ritmo, tamaño, empuje y
@@ -58,6 +81,13 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 - Formato de proyecto 4: guarda los nodos y los cables. Los proyectos de formato 1, 2 y 3 se abren con los
   nodos básicos ya creados y todo conectado, así que se ven igual que antes. También guarda el número de
   disparos y cuándo empiezan; sin ellos, los emisores disparan sin fin desde el principio, como antes.
+- Formato de proyecto 5: guarda la línea de tiempo, los keyframes y los ajustes de exportación. Los proyectos
+  de formato 1 a 4 se abren con 25 fps, 30 segundos y sin animación.
+- El tiempo de la escena es ahora el del fotograma actual (fotograma ÷ fps): el panel Información muestra
+  «fotograma N (segundos)». Espacio reproduce o para la línea de tiempo en vez de pausar la simulación.
+- Exportar fotograma actual (F12) pasa de la sección Salida a la sección Exportar y guarda en la carpeta elegida
+  con el nombre que tendría en la secuencia (nombre_0042.png). La simulación se recalcula desde el fotograma 0,
+  así que sale idéntico al de la secuencia.
 
 ## [0.1.0] - 2026-12-02
 

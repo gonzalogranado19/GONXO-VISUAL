@@ -74,7 +74,8 @@ otro nodo (un oscilador mueve un color o un tamaño). La escena se evalúa una v
 rango, Color, Combinar HSV y Mezclar color (el resplandor y el material siguen dentro del nodo Fluido). Los nodos
 Fluido y Emisor editan los mismos valores que el panel Propiedades; lo que mueve un cable se ve en morado y no se
 edita a mano. Faltan Imagen/Vídeo, Audio, Máscara, Rampa de color, Mezclar imágenes, Desenfoque, Ambilight,
-grupos (Ctrl+G), ver la salida de un nodo (Ctrl+Mayús+clic) y la tecla I (keyframes, v0.5).
+grupos (Ctrl+G) y ver la salida de un nodo (Ctrl+Mayús+clic). Desde la v0.5, los parámetros del fluido y de los
+emisores se animan también con keyframes (rombo o I en Propiedades).
 
 ## Línea de tiempo
 
@@ -82,10 +83,20 @@ Como After Effects: composiciones con duración, fps y resolución. Capas (opaci
 solo), keyframes con I, editor de gráficas (Bézier, F9 Easy Ease), expresiones (`time`, `wiggle(f, a)`,
 `loopOut()`, `sin()`, `random(semilla)`), marcadores y reproducción (espacio, flechas, rango B/N).
 
+**Estado en la v0.5** (`docs/plan-v0.5.md`): una línea de tiempo por proyecto con fps, duración, área de trabajo
+(B/N) y bucle (Ctrl+K); keyframes con I o con el rombo de cada parámetro del fluido y de los emisores, auto-key
+como en After Effects, y en la línea de tiempo mover, borrar, F9 Easy Ease, suavizado de entrada o salida y Hold.
+La simulación avanza con pasos fijos: el mismo fotograma sale siempre igual. Faltan capas, editor de gráficas,
+expresiones, marcadores y keyframes en los nodos de control.
+
 ## Render y exportación
 
 Fotograma a fotograma a la resolución final (no en tiempo real). Panel Output (resolución libre, fps, rango,
 formato, carpeta), cola de render y codificación con FFmpeg (NVENC si hay NVIDIA).
+
+**Estado en la v0.5:** secuencia PNG (o un fotograma) a la resolución de salida en la carpeta elegida, con nombre,
+rango (área de trabajo o todo), progreso y cancelar; recalcula desde el fotograma 0. El visor tiene zoom (rueda,
+25–400 %) sin perder nitidez. Faltan EXR, vídeo (H.265, HAP, ProRes), cola de render y datos de ambilight.
 
 | Formato | Para qué | Notas |
 | --- | --- | --- |
