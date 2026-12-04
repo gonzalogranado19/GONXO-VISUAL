@@ -494,13 +494,24 @@ void FluidSim::emit(float dt, const FluidParams& p) {
 		}
 		EmitterState& st = it->second;
 		const bool shots = e.mode == Emitter::Shots;
-		st.timer -= dt * std::max(e.rate, 0.0f);
-		for (int guard = 0; st.timer <= 0.0f && guard < (shots ? 2 : 16); ++guard) {
-			st.timer += 0.5f + st.rnd();
-			if (shots) startShot(e, st, pal);
-			else spawnDrop(e, st, pal);
+		// Disparos: esperan a «Empieza a los» y se paran al llegar a «Número de disparos».
+		// Con los dos a 0 todo va como antes (los mismos disparos con la misma semilla).
+		if (shots && simTime < e.shotStart) {
+			st.timer = 0.0f; // el primero sale justo al llegar a ese segundo
+		} else {
+			st.timer -= dt * std::max(e.rate, 0.0f);
+			for (int guard = 0; st.timer <= 0.0f && guard < (shots ? 2 : 16); ++guard) {
+				if (shots && e.shotCount > 0 && st.shotsFired >= e.shotCount) break;
+				st.timer += 0.5f + st.rnd();
+				if (shots) {
+					startShot(e, st, pal);
+					++st.shotsFired;
+				} else {
+					spawnDrop(e, st, pal);
+				}
+			}
+			st.timer = std::max(st.timer, 0.0f);
 		}
-		st.timer = std::max(st.timer, 0.0f);
 		if (shots) advanceShot(st, dt);
 		else st.shotLeft = 0.0f; // al pasar de Disparos a Gotas, el disparo en curso se corta
 	}

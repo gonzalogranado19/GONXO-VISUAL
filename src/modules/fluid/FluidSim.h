@@ -35,6 +35,8 @@ struct Emitter {
 	float dropSize = 3.5f;           // tamaño de gota (grosor del chorro en Disparos)
 	float sizeVariation = 0.4f;      // 0..1
 	float shotLength = 0.35f;        // segundos que dura cada disparo
+	int shotCount = 0;               // disparos en total (0 = sin fin)
+	float shotStart = 0.0f;          // segundo de la simulación en el que sale el primer disparo (0 = enseguida)
 	float scatter = 0.0f;            // zona: 0 = sale del emisor, 1 = de cualquier sitio de la imagen
 	float wanderAmount = 0.0f;       // recorrido: 0 = quieto, 1 = mucho
 	float wanderSpeed = 0.45f;       // velocidad del recorrido
@@ -148,6 +150,7 @@ private:
 		float hue = -1.0f;            // tono actual en modo Rueda (-1 = aún no empezó)
 		// Disparo en curso: la fuente avanza y deja un chorro de tinta.
 		float shotLeft = 0, shotPush = 0, shotRadius = 0;
+		int shotsFired = 0;           // disparos lanzados desde que empezó la simulación
 		glm::vec2 shotPos { 0.0f }, shotDir { 0.0f };
 		ofFloatColor shotColor;
 		float rnd() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng); }

@@ -198,6 +198,9 @@ const std::vector<EmitterParamDef>& emitterParamDefs() {
 			[](Emitter& e) { return &e.sizeVariation; });
 		num(param("shotLength", "Duración", "Chorro", 0.05f, 2.0f, "%.2f s", "Cuánto dura cada disparo. Más largo = cometa más larga."),
 			[](Emitter& e) { return &e.shotLength; });
+		num(param("shotStart", "Empieza a los", "Chorro", 0.0f, 120.0f, "%.1f s",
+				"Segundo en el que sale el primer disparo, contando desde que empieza la simulación (R). 0 = enseguida."),
+			[](Emitter& e) { return &e.shotStart; });
 		pc.socket = colorParam("color", "Color", "Color", "Color de las gotas (estilos que tiñen cada gota: Iridiscente, Perla, Tinta luminosa).");
 		pc.color = [](Emitter& e) { return &e.color; };
 		d.push_back(pc);
@@ -486,7 +489,7 @@ std::string FluidNodeHost::label(const Node& n, const SocketDef& s) const {
 
 bool FluidNodeHost::inputVisible(const Node& n, const SocketDef& s) const {
 	if (const Emitter* e = emitterOf(n)) {
-		if (s.key == "shotLength") return e->mode == Emitter::Shots;
+		if (s.key == "shotLength" || s.key == "shotStart") return e->mode == Emitter::Shots;
 		if (s.key == "hueStep") return e->colorMode == Emitter::WheelColor;
 		return true;
 	}

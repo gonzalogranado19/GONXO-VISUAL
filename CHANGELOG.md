@@ -45,6 +45,8 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 - Desde el panel Nodos también se añaden, duplican y borran emisores; todo se puede deshacer.
 - El tiempo de la escena (panel Información) empieza en 0 al reiniciar la simulación (R), para que los
   osciladores vuelvan a empezar igual.
+- Emisores de disparos: «Número de disparos» (0 = sin fin; 1 = un único disparo) y «Empieza a los» (segundo
+  del primer disparo, contando desde que empieza la simulación). Al reiniciar con R salen igual.
 
 ### Cambiado
 - Los emisores sustituyen a «Fuentes de líquido» (número de fuentes, dirección, ritmo, tamaño, empuje y
@@ -54,7 +56,8 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 - Formato de proyecto 3 (tinta, resplandor, disparos, paredes). Los proyectos de formato 1 y 2 se abren igual
   que antes.
 - Formato de proyecto 4: guarda los nodos y los cables. Los proyectos de formato 1, 2 y 3 se abren con los
-  nodos básicos ya creados y todo conectado, así que se ven igual que antes.
+  nodos básicos ya creados y todo conectado, así que se ven igual que antes. También guarda el número de
+  disparos y cuándo empiezan; sin ellos, los emisores disparan sin fin desde el principio, como antes.
 
 ## [0.1.0] - 2026-12-02
 

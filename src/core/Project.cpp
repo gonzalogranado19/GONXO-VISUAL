@@ -32,7 +32,7 @@ ofJson emitterToJson(const Emitter& e) {
 		{ "name", e.name }, { "type", e.type }, { "mode", e.mode }, { "a", vec2ToJson(e.a) }, { "b", vec2ToJson(e.b) },
 		{ "angle", e.angle }, { "spread", e.spread }, { "push", e.push }, { "rate", e.rate },
 		{ "dropSize", e.dropSize }, { "sizeVariation", e.sizeVariation },
-		{ "shotLength", e.shotLength }, { "scatter", e.scatter },
+		{ "shotLength", e.shotLength }, { "shotCount", e.shotCount }, { "shotStart", e.shotStart }, { "scatter", e.scatter },
 		{ "wanderAmount", e.wanderAmount }, { "wanderSpeed", e.wanderSpeed },
 		{ "color", colorToJson(e.color) }, { "colorMode", e.colorMode }, { "hueStep", e.hueStep },
 		{ "enabled", e.enabled }, { "solo", e.solo }, { "seed", e.seed },
@@ -46,6 +46,9 @@ Emitter emitterFromJson(const ofJson& j) {
 	// Formato 3: modo, duración, zona y modo de color. Sin ellos (formato 2) el emisor suelta gotas como antes.
 	e.mode = j.value("mode", e.mode) == Emitter::Shots ? Emitter::Shots : Emitter::Drops;
 	e.shotLength = j.value("shotLength", e.shotLength);
+	// Formato 4: número de disparos y cuándo empieza. Sin ellos, sin fin y desde el principio, como antes.
+	e.shotCount = std::max(j.value("shotCount", e.shotCount), 0);
+	e.shotStart = std::max(j.value("shotStart", e.shotStart), 0.0f);
 	e.scatter = j.value("scatter", e.scatter);
 	e.colorMode = std::clamp(j.value("colorMode", e.colorMode), 0, 2);
 	e.hueStep = j.value("hueStep", e.hueStep);

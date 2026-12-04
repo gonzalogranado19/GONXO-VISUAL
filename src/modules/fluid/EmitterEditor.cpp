@@ -790,6 +790,11 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 	if (shots) {
 		changed |= paramSlider(driven(e, "rate"), now.rate, "Disparos por seg.", &e.rate, 0.1f, 10.0f, "%.2f", ImGuiSliderFlags_Logarithmic | keep);
 		help("Cuántos disparos lanza cada segundo, de media (con algo de variación al azar).");
+		changed |= ImGui::SliderInt("Número de disparos", &e.shotCount, 0, 50, e.shotCount == 0 ? "sin fin" : "%d", keep);
+		help("Cuántos disparos lanza en total. 0 = sin fin. Con 1, un único disparo.\n"
+			"R reinicia la simulación y los vuelve a lanzar igual.");
+		changed |= paramSlider(driven(e, "shotStart"), now.shotStart, "Empieza a los", &e.shotStart, 0.0f, 120.0f, "%.1f s", ImGuiSliderFlags_None);
+		help("Segundo en el que sale el primer disparo, contando desde que empieza la simulación (R). 0 = enseguida.");
 		changed |= paramSlider(driven(e, "shotLength"), now.shotLength, "Duración", &e.shotLength, 0.05f, 2.0f, "%.2f s", keep);
 		help("Cuánto dura cada disparo. Más largo = cometa más larga.");
 		changed |= paramSlider(driven(e, "dropSize"), now.dropSize, "Grosor", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
