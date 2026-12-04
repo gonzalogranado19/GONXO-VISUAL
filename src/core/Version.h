@@ -11,6 +11,9 @@ constexpr const char* kVersion = "0.1.0";
 // 4 = v0.4 (editor de nodos: "graph"; sin él se crean los nodos básicos, todo conectado; y en los emisores
 //     "shotCount" y "shotStart", con defecto: sin fin y desde el principio),
 // 5 = v0.5 (línea de tiempo: "timeline", "animation" con los keyframes y "export"; sin ellos: 25 fps, 30 s,
-//     sin animación y exportar en data/renders).
-constexpr int kProjectFormat = 5;
+//     sin animación y exportar en data/renders),
+// 6 = v0.6 (tipos de emisor: "mode" 2 = Chorro continuo y 3 = Disparo único; "interval", "irregularity" y
+//     "streamLength". Los Disparos antiguos pasan de disparos por segundo a Separación = 1 / disparos por segundo
+//     con Irregularidad 1, y sus keyframes y cables de "rate" a "interval").
+constexpr int kProjectFormat = 6;
 }

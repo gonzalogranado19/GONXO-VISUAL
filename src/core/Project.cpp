@@ -33,18 +33,20 @@ ofJson emitterToJson(const Emitter& e) {
 		{ "angle", e.angle }, { "spread", e.spread }, { "push", e.push }, { "rate", e.rate },
 		{ "dropSize", e.dropSize }, { "sizeVariation", e.sizeVariation },
 		{ "shotLength", e.shotLength }, { "shotCount", e.shotCount }, { "shotStart", e.shotStart }, { "scatter", e.scatter },
+		{ "interval", e.interval }, { "irregularity", e.irregularity }, { "streamLength", e.streamLength },
 		{ "wanderAmount", e.wanderAmount }, { "wanderSpeed", e.wanderSpeed },
 		{ "color", colorToJson(e.color) }, { "colorMode", e.colorMode }, { "hueStep", e.hueStep },
 		{ "enabled", e.enabled }, { "solo", e.solo }, { "seed", e.seed },
 	};
 }
 
-Emitter emitterFromJson(const ofJson& j) {
+Emitter emitterFromJson(const ofJson& j, int format) {
 	Emitter e;
 	e.name = j.value("name", e.name);
 	e.type = j.value("type", e.type) == Emitter::Line ? Emitter::Line : Emitter::Point;
 	// Formato 3: modo, duración, zona y modo de color. Sin ellos (formato 2) el emisor suelta gotas como antes.
-	e.mode = j.value("mode", e.mode) == Emitter::Shots ? Emitter::Shots : Emitter::Drops;
+	// Formato 6: también Chorro continuo (2) y Disparo único (3).
+	e.mode = std::clamp(j.value("mode", e.mode), 0, 3);
 	e.shotLength = j.value("shotLength", e.shotLength);
 	// Formato 4: número de disparos y cuándo empieza. Sin ellos, sin fin y desde el principio, como antes.
 	e.shotCount = std::max(j.value("shotCount", e.shotCount), 0);
@@ -66,7 +68,34 @@ Emitter emitterFromJson(const ofJson& j) {
 	e.enabled = j.value("enabled", e.enabled);
 	e.solo = j.value("solo", e.solo);
 	e.seed = j.value("seed", e.seed);
+	e.interval = std::max(j.value("interval", e.interval), 0.02f);
+	e.irregularity = std::clamp(j.value("irregularity", e.irregularity), 0.0f, 1.0f);
+	e.streamLength = std::max(j.value("streamLength", e.streamLength), 0.0f);
+	if (format < 6 && e.mode == Emitter::Shots) {
+		// Antes los disparos iban por «disparos por segundo», con separaciones al azar entre la mitad y vez y
+		// media: la misma separación media y la misma variación salen igual.
+		e.interval = e.rate > 0.0f ? std::max(1.0f / e.rate, 0.02f) : 1.0f;
+		e.irregularity = 1.0f;
+	}
 	return e;
+}
+
+// Formato 6: en los emisores de Disparos, lo que animaba o movía «Disparos por segundo» pasa a «Separación».
+void convertShotRate(ProjectData& d) {
+	for (const auto& e : d.fluid.emitters) {
+		if (e.mode != Emitter::Shots) continue;
+		if (Track* t = d.animation.track(emitterPath(e.seed, "rate"))) {
+			if (!d.animation.track(emitterPath(e.seed, "interval"))) {
+				t->path = emitterPath(e.seed, "interval");
+				for (auto& k : t->keys) k.value = NodeValue(std::max(1.0f / std::max(k.value.x, 0.05f), 0.02f));
+			}
+		}
+		if (const Node* n = d.graph.findBound("emitter", e.seed)) {
+			for (auto& l : d.graph.links) {
+				if (l.toNode == n->id && l.toSocket == "rate") l.toSocket = "interval";
+			}
+		}
+	}
 }
 
 // Cada emisor necesita una semilla distinta (es su aleatorio propio).
@@ -181,7 +210,7 @@ bool loadProject(const std::string& path, ProjectData& d, std::string& error) {
 				f.gravityAngle = s.value("gravityAngle", f.gravityAngle);
 				f.emitters.clear();
 				if (s.contains("emitters") && s["emitters"].is_array()) {
-					for (const auto& e : s["emitters"]) f.emitters.push_back(emitterFromJson(e));
+					for (const auto& e : s["emitters"]) f.emitters.push_back(emitterFromJson(e, format));
 				}
 				makeSeedsUnique(f.emitters);
 			}
@@ -193,6 +222,7 @@ bool loadProject(const std::string& path, ProjectData& d, std::string& error) {
 		// Formato 5 (v0.5): línea de tiempo, keyframes y exportación. Sin ellos: 25 fps, 30 s y sin animación.
 		if (j.contains("timeline")) out.timeline = timelineFromJson(j["timeline"]);
 		if (j.contains("animation")) out.animation = animationFromJson(j["animation"]);
+		if (format < 6) convertShotRate(out);
 		FluidAnimHost host(out.fluid);
 		out.animation.removeTracks([&](const std::string& path) { return !host.exists(path); });
 		if (j.contains("export") && j["export"].is_object()) {
