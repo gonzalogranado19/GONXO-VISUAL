@@ -29,7 +29,9 @@ Léela antes de añadir funciones grandes.
 - Las dependencias se descargan en `external/` con `scripts/setup.ps1` (no se versionan).
 - Compilar: `scripts\compilar.bat` (Release) o `scripts\compilar.bat Debug`. Log en `compilacion.log`.
 - `GonxoVisual.vcxproj` y `.filters` se **generan** con `python tools/generar_vcxproj.py`: ejecútalo tras
-  añadir o quitar archivos en `src/` y versiona el resultado. No edites la lista de archivos a mano.
+  añadir o quitar archivos en `src/` y versiona el resultado. No edites la lista de archivos a mano (si en el PC no
+  hay Python, añádelos a mano igual que lo haría el script: carpetas y archivos en orden alfabético, `.cpp` en
+  ClCompile antes de los de ofxImGui, `.h` en ClInclude y su `<Filter>` en el `.filters`).
 - GitHub Actions (`.github/workflows/compilar.yml`) compila en cada push y en cada PR; una etiqueta `vX.Y.Z`
   publica una Release con el ZIP.
 - Cambiar la versión de openFrameworks o de ofxImGui es una decisión explícita: actualiza `setup.ps1`, comprueba
@@ -72,4 +74,11 @@ Gotas, Disparos, Chorro continuo o Disparo único; nombres y visibilidad de cada
 `emitterParamLabel` / `emitterParamUsed` (FluidNodes), compartidos por Propiedades, Nodos y línea de tiempo.
 Paneles (rama `feature/paneles`, sobre `feature/tipos-emisor`, sin cambio de formato): línea entre paneles de 5 px,
 Ctrl+Espacio maximiza el panel bajo el ratón (`ofApp::beginPanel` / `panelHidden`), menú Ventana con Restablecer.
-**Siguiente:** por decidir con Gonzalo (varios Fluidos, vídeo 6K, editor de gráficas, ambilight o audio).
+v0.7 – composiciones (`docs/plan-v0.7.md`): hecha en la rama `feature/composiciones` (sobre `feature/paneles`,
+formato 7). `ProjectData` = composiciones (`Composition`: Fluidos, emisores, nodos, animación, fondo) + composición
+general (`GeneralComp`: capas `Layer`, `src/core/Layer.*`). Varios Fluidos por composición (nodo Mezclar imágenes);
+el estilo solo cambia la textura, el color es de cada emisor. `CompPlayer` / `Compositor`
+(`src/modules/fluid/CompPlayer.*`) simulan y mezclan; la interfaz va en `ofApp.cpp`, `ofAppPanels.cpp` (Propiedades,
+Proyecto, Información) y `ofAppProject.cpp` (archivos, composiciones, deshacer, exportar). Lo que cambia la lista
+de composiciones o el proyecto entero se hace con `later(...)` al principio del fotograma siguiente.
+**Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, transformar capas, ambilight o audio).

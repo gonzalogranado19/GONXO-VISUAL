@@ -41,7 +41,8 @@ expresiones, pestaña Output, cola de render) y **Línea de tiempo** (capas, key
 
 **Estado:** los paneles cambian de tamaño arrastrando la línea que los separa, se acoplan donde se quiera y la
 distribución se recuerda. Ctrl+Espacio pone el panel bajo el ratón a pantalla completa, como en Blender; el menú
-Ventana hace lo mismo y restablece la distribución inicial.
+Ventana hace lo mismo y restablece la distribución inicial. Desde la v0.7 hay un panel **Proyecto** (encima de
+Propiedades) con las composiciones, como el panel Proyecto de After Effects.
 
 ## Editor de nodos
 
@@ -79,7 +80,9 @@ rango, Color, Combinar HSV y Mezclar color (el resplandor y el material siguen d
 Fluido y Emisor editan los mismos valores que el panel Propiedades; lo que mueve un cable se ve en morado y no se
 edita a mano. Faltan Imagen/Vídeo, Audio, Máscara, Rampa de color, Mezclar imágenes, Desenfoque, Ambilight,
 grupos (Ctrl+G) y ver la salida de un nodo (Ctrl+Mayús+clic). Desde la v0.5, los parámetros del fluido y de los
-emisores se animan también con keyframes (rombo o I en Propiedades).
+emisores se animan también con keyframes (rombo o I en Propiedades). **En la v0.7** (`docs/plan-v0.7.md`) una
+composición puede tener varios nodos Fluido, cada uno con su estilo y sus emisores, y existe **Mezclar imágenes**
+(Normal, Añadir, Pantalla, Multiplicar, Aclarar y Opacidad) para combinarlos antes de la Salida, que tiene el fondo.
 
 ## Línea de tiempo
 
@@ -90,8 +93,16 @@ solo), keyframes con I, editor de gráficas (Bézier, F9 Easy Ease), expresiones
 **Estado en la v0.5** (`docs/plan-v0.5.md`): una línea de tiempo por proyecto con fps, duración, área de trabajo
 (B/N) y bucle (Ctrl+K); keyframes con I o con el rombo de cada parámetro del fluido y de los emisores, auto-key
 como en After Effects, y en la línea de tiempo mover, borrar, F9 Easy Ease, suavizado de entrada o salida y Hold.
-La simulación avanza con pasos fijos: el mismo fotograma sale siempre igual. Faltan capas, editor de gráficas,
-expresiones, marcadores y keyframes en los nodos de control.
+La simulación avanza con pasos fijos: el mismo fotograma sale siempre igual.
+
+**Estado en la v0.7** (`docs/plan-v0.7.md`): composiciones como en After Effects. El panel Proyecto lista la
+Composición general y las composiciones de nodos (nueva, importar y guardar como `.gonxocomp`, duplicar, cambiar
+nombre, borrar). Cada composición tiene su escena de nodos, keyframes, fondo, duración y cabezal; los fps son de
+todo el proyecto. La Composición general está hecha de capas: se crean arrastrando una composición a su línea de
+tiempo o al visor, y se mueven, recortan, ocultan, ponen en solo y ordenan; tienen Opacidad (con keyframes) y
+Fusión. Cada capa reproduce su composición desde el fotograma 0 en su «Empieza en», así que la misma composición
+puesta dos veces puede ir desfasada. Faltan editor de gráficas, expresiones, marcadores, keyframes en los nodos de control, transformar
+capas (posición, escala) y precomposiciones dentro de composiciones.
 
 ## Render y exportación
 
@@ -100,7 +111,8 @@ formato, carpeta), cola de render y codificación con FFmpeg (NVENC si hay NVIDI
 
 **Estado en la v0.5:** secuencia PNG (o un fotograma) a la resolución de salida en la carpeta elegida, con nombre,
 rango (área de trabajo o todo), progreso y cancelar; recalcula desde el fotograma 0. El visor tiene zoom (rueda,
-25–400 %) sin perder nitidez. Faltan EXR, vídeo (H.265, HAP, ProRes), cola de render y datos de ambilight.
+25–400 %) sin perder nitidez. Desde la v0.7 se exporta lo que está abierto: la composición general con todas
+sus capas o una composición sola. Faltan EXR, vídeo (H.265, HAP, ProRes), cola de render y datos de ambilight.
 
 | Formato | Para qué | Notas |
 | --- | --- | --- |
@@ -122,6 +134,10 @@ con Irregularidad) y Disparo único (en su Momento, con Fuerza y Duración). Zon
 en rueda. **Estado en la v0.6** (`docs/plan-v0.6.md`): los cuatro tipos, con su tiempo en segundos de la línea de
 tiempo. Estilo «Tinta luminosa» con resplandor y paredes cerradas para acercarse al vídeo de referencia de Gonzalo
 (tinta de colores puros, un disparo de color nuevo cada segundo, el color acumulado en los bordes).
+
+**Desde la v0.7** el color lo pone siempre cada emisor: el estilo (Metal líquido, Mercurio, Miel, Iridiscente,
+Lava, Perla, Tinta luminosa) solo cambia la textura y no toca ni los colores ni el fondo. Varios Fluidos en una
+composición permiten mezclar texturas: cada emisor va al Fluido que elige.
 
 ## Módulo de ambilight
 

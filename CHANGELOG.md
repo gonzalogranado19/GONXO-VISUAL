@@ -86,6 +86,25 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
   Información) ocupa toda la ventana; otra vez Ctrl+Espacio y todos vuelven a su sitio y a su tamaño.
 - Menú Ventana: poner cualquier panel a pantalla completa, volver a todos y «Restablecer distribución» (los
   paneles como al principio).
+- Composiciones (v0.7), como en After Effects. Panel **Proyecto** (encima de Propiedades) con la Composición
+  general y la lista de composiciones de nodos: doble clic abre, **Nueva** (vacía o desde el ejemplo «Tinta y
+  disparos»), **Importar…** y, con clic derecho, Abrir, Añadir a la composición general, Cambiar nombre, Duplicar,
+  Guardar como archivo… y Borrar. Cada composición tiene sus Fluidos, emisores, nodos, keyframes, fondo, duración
+  y cabezal. La lista de la cabecera del visor y el menú Composición también cambian lo que se ve.
+- Composición general, hecha de capas: arrastra una composición desde el panel Proyecto hasta la línea de tiempo o
+  el visor y entra como capa en ese fotograma, encima de las demás.
+- Capas en la línea de tiempo: arrastrar la barra la mueve (con sus keyframes), los bordes recortan el principio y
+  el final, ojo (visible), solo, orden (Ctrl+] / Ctrl+[; en teclado español, Ctrl++ y Ctrl+`), doble clic abre
+  su composición, clic derecho: menú.
+  X/Supr borra la capa seleccionada si no hay keyframes seleccionados.
+- Propiedades de la capa: Opacidad (con keyframes), Fusión (Normal, Añadir, Pantalla, Multiplicar, Aclarar),
+  Visible, Solo, Empieza en, Inicio, Fin, Subir, Bajar y Borrar capa.
+- Archivos de composición `.gonxocomp`: guarda una composición y úsala en otro proyecto con Importar….
+- Varios Fluidos en una composición: «+» junto al Fluido en Propiedades añade otro (copia del que se edita), con su
+  propio estilo, viscosidad, gravedad y resplandor. Se pone encima del anterior con un nodo **Mezclar imágenes**
+  (Normal, Añadir, Pantalla, Multiplicar, Aclarar y Opacidad). Cada emisor elige su Fluido en Propiedades
+  («Fluido») o con el cable en Nodos; la lista de emisores dice a cuál va cada uno.
+- Exportar guarda lo que está abierto: la composición general con todas sus capas, o una composición sola.
 
 ### Cambiado
 - Los emisores sustituyen a «Fuentes de líquido» (número de fuentes, dirección, ritmo, tamaño, empuje y
@@ -113,6 +132,14 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
   (Tiempo, Lugar, Color).
 - La línea entre dos paneles es más ancha (5 píxeles en vez de 2) y oscura, y se ilumina al pasar el ratón: es
   fácil agarrarla y arrastrarla para hacer un panel más grande o más pequeño. El tamaño se recuerda.
+- Los estilos ya no cambian los colores: el color lo pone siempre cada emisor y el estilo solo cambia la textura
+  (brillo, relieve, metal, tinta). El fondo es de la composición (sección Composición o nodo Salida) y elegir un
+  estilo no lo toca.
+- Formato de proyecto 7: composiciones, capas y composición general. Los proyectos de formato 1 a 6 se abren como
+  «Composición 1» más una composición general con esa composición como única capa, y se ven igual que antes. Si
+  el estilo pintaba los emisores con el «color principal», ese color pasa a cada emisor (también sus keyframes y
+  cables).
+- Los fps son de todo el proyecto (Ctrl+K); cada composición tiene su duración, su área de trabajo y su cabezal.
 
 ### Corregido
 - En el buscador de Mayús+A del panel Nodos, el nombre y la categoría ya no se pegan.

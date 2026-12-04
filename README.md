@@ -41,6 +41,7 @@ o `compilar.bat` una vez), elegir **Release** y **x64** y pulsar F5.
 | Ctrl+Espacio | Panel bajo el ratón a pantalla completa / volver a todos (como en Blender) |
 | F12 / Ctrl+F12 | Exportar el fotograma actual / la secuencia PNG |
 | Ctrl+N / Ctrl+O / Ctrl+S | Nuevo / abrir / guardar proyecto (`.gonxo`) |
+| Ctrl+] / Ctrl+[ | Subir / bajar la capa seleccionada (composición general; en teclado español, Ctrl++ y Ctrl+`) |
 | Ctrl+Z / Ctrl+Mayús+Z | Deshacer / rehacer |
 
 Keyframes, como en Blender y After Effects: en Propiedades, el rombo a la izquierda de cada parámetro (o I con
@@ -99,6 +100,18 @@ Tipos de emisor (en Propiedades › Tipo, o en su nodo; cambiarlo conserva posic
 **Gotas** sueltas sin parar; **Chorro continuo**, que sale seguido desde «Empieza a los» durante «Duración»
 (0 = sin fin); **Disparos**, uno cada «Separación» segundos; y **Disparo único**, en su «Momento», con su Fuerza
 y su Duración.
+
+Composiciones, como en After Effects (panel **Proyecto**, encima de Propiedades): cada composición es una escena
+de nodos con sus Fluidos, emisores y keyframes. Doble clic la abre; **Nueva** crea otra y **Importar…** trae un
+archivo `.gonxocomp` (clic derecho › Guardar como archivo… para crearlo). La **Composición general** está hecha de
+capas: arrastra una composición desde el panel Proyecto hasta la línea de tiempo o el visor. En la línea de
+tiempo, arrastra la barra de una capa para moverla y sus bordes para recortarla; ojo, solo, Ctrl+] / Ctrl+[ para
+subirla o bajarla, doble clic para abrir su composición. En Propiedades, cada capa tiene Opacidad (con keyframes)
+y Fusión (Normal, Añadir, Pantalla, Multiplicar, Aclarar). Exportar guarda lo que está abierto.
+
+Varios Fluidos: en Propiedades, «+» junto al Fluido añade otro con su propio estilo, viscosidad y gravedad (se
+mezclan con el nodo Mezclar imágenes); en cada emisor, «Fluido» elige a cuál va. El estilo solo cambia la textura:
+el color lo pone siempre cada emisor y el fondo, la composición.
 
 Para empezar rápido con tinta de colores: **Archivo → Nuevo desde ejemplo → Tinta y disparos**
 (estilo Tinta luminosa con resplandor, un emisor de disparos y paredes cerradas).
