@@ -19,24 +19,28 @@ constexpr float kPushReference = 600.0f; // empuje que se dibuja como una flecha
 // Un emisor suelta gotas de líquido. Se coloca en el visor como un objeto en Blender.
 // Posiciones de 0 a 1 dentro del visor: x hacia la derecha, y hacia arriba (como en Blender).
 struct Emitter {
-	enum Type { Point = 0, Line = 1 };
-	enum Mode { Drops = 0, Shots = 1 };
+	enum Type { Point = 0, Line = 1 };   // Forma
+	// Tipo (formato 6). Los números se guardan en el proyecto: no cambiarlos.
+	enum Mode { Drops = 0, Shots = 1, Stream = 2, Single = 3 };
 	enum ColorMode { FixedColor = 0, RandomColor = 1, WheelColor = 2 };
 
 	std::string name = "Emisor 1";
 	int type = Point;
-	int mode = Drops;                // Gotas sueltas o Disparos (chorros que avanzan como un cometa)
+	int mode = Drops;                // Gotas, Disparos, Chorro continuo o Disparo único
 	glm::vec2 a { 0.5f, 0.9f };      // posición (Punto) o inicio (Línea)
 	glm::vec2 b { 0.7f, 0.9f };      // final, solo para Línea
 	float angle = 270.0f;            // dirección de salida en grados (0 = derecha, 90 = arriba, 270 = abajo)
 	float spread = 30.0f;            // apertura del chorro en grados (360 = cualquier dirección)
 	float push = 120.0f;             // empuje inicial
-	float rate = 1.2f;               // gotas (o disparos) por segundo
-	float dropSize = 3.5f;           // tamaño de gota (grosor del chorro en Disparos)
+	float rate = 1.2f;               // Gotas: gotas por segundo. Chorro continuo: caudal
+	float dropSize = 3.5f;           // tamaño de gota (grosor del chorro en los demás tipos)
 	float sizeVariation = 0.4f;      // 0..1
-	float shotLength = 0.35f;        // segundos que dura cada disparo
+	float shotLength = 0.35f;        // segundos que dura cada disparo (Disparos y Disparo único)
 	int shotCount = 0;               // disparos en total (0 = sin fin)
-	float shotStart = 0.0f;          // segundo de la simulación en el que sale el primer disparo (0 = enseguida)
+	float shotStart = 0.0f;          // segundo en el que empieza: primer disparo, disparo único o chorro (0 = enseguida)
+	float interval = 1.0f;           // Disparos: segundos entre un disparo y el siguiente
+	float irregularity = 0.0f;       // Disparos: 0 = separación exacta; 1 = entre la mitad y vez y media, al azar
+	float streamLength = 0.0f;       // Chorro continuo: segundos que dura (0 = sin fin)
 	float scatter = 0.0f;            // zona: 0 = sale del emisor, 1 = de cualquier sitio de la imagen
 	float wanderAmount = 0.0f;       // recorrido: 0 = quieto, 1 = mucho
 	float wanderSpeed = 0.45f;       // velocidad del recorrido
@@ -58,6 +62,21 @@ std::vector<Emitter> defaultEmitters();
 Emitter makeEmitter(int type, glm::vec2 pos, float angle, float aspect, uint32_t seed);
 // Emisor de disparos ya preparado: chorros de un color nuevo, en cualquier dirección, desde una zona amplia.
 Emitter makeShotEmitter(glm::vec2 pos, float aspect, uint32_t seed);
+// Emisor nuevo de un tipo (Emitter::Mode) y una forma (Emitter::Type), con valores pensados para ese tipo.
+// angle: dirección para Gotas y Chorro continuo (la de la gravedad).
+Emitter makeEmitterOfMode(int mode, int type, glm::vec2 pos, float angle, float aspect, uint32_t seed);
+// Tipos en el orden de la interfaz (Gotas, Chorro continuo, Disparos, Disparo único) y sus nombres.
+const std::vector<int>& emitterModeOrder();
+const char* emitterModeLabel(int mode);
+// Nombre de los emisores nuevos de ese tipo («Chorro» -> «Chorro 1», «Chorro 2»...).
+const char* emitterModeBaseName(int mode);
+// Entradas de los menús Añadir (Mayús+A en el visor y en Nodos, y «+ Añadir» en Propiedades).
+struct EmitterAddKind {
+	int mode, shape;
+	const char* label;
+	const char* help;
+};
+const std::vector<EmitterAddKind>& emitterAddKinds();
 
 // Parámetros de la simulación y del aspecto del líquido.
 // Los nombres coinciden con los que se ven en el panel de propiedades.
@@ -155,6 +174,9 @@ private:
 		int shotsFired = 0;           // disparos lanzados desde que empezó la simulación
 		glm::vec2 shotPos { 0.0f }, shotDir { 0.0f };
 		ofFloatColor shotColor;
+		bool streaming = false;       // Chorro continuo: está soltando líquido
+		float streamStart = 0.0f;     // segundo en el que empezó el chorro
+		float streamHue = 0.0f;       // tono del chorro en el modo de color Al azar
 		float rnd() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng); }
 	};
 
@@ -164,7 +186,11 @@ private:
 	void pass(ofShader& sh, ofFbo& target, const std::function<void(ofShader&)>& uniforms);
 	// replaceVel: la velocidad se fija (chorro constante) en vez de sumarse.
 	void splat(float x, float y, float vx, float vy, const ofFloatColor& col, float amount, float radius, bool replaceVel = false);
+	// Igual, pero a lo largo del segmento a-b (con a = b es un splat normal).
+	void splatSegment(glm::vec2 a, glm::vec2 b, glm::vec2 vel, const ofFloatColor& col, float amount, float radius, bool replaceVel);
 	void emit(float dt, const FluidParams& p);
+	void emitShots(const Emitter& e, EmitterState& st, const FluidPalette& pal, float dt);
+	void emitStream(const Emitter& e, EmitterState& st, const FluidPalette& pal, float dt);
 	glm::vec2 spawnPos(const Emitter& e, EmitterState& st);
 	ofFloatColor pickColor(const Emitter& e, EmitterState& st, const FluidPalette& pal);
 	void spawnDrop(const Emitter& e, EmitterState& st, const FluidPalette& pal);

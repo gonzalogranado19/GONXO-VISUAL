@@ -36,10 +36,14 @@ void main(){
 const char* kHead = "#version 330\nin vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB;\nout vec4 fragColor;\n";
 
 // Mancha gaussiana: suma color (replace = 0) o lleva el valor hacia color (replace = 1, chorro constante).
+// A lo largo del segmento point-point2 (chorro de un emisor línea); con point2 = point es una mancha redonda.
 const char* kSplat = R"(
-uniform sampler2D uT; uniform float aspect; uniform float radius; uniform vec4 color; uniform vec2 point; uniform float replace;
+uniform sampler2D uT; uniform float aspect; uniform float radius; uniform vec4 color; uniform vec2 point; uniform vec2 point2;
+uniform float replace;
 void main(){
+	vec2 ab = point2 - point; ab.x *= aspect;
 	vec2 p = vUv - point; p.x *= aspect;
+	p -= ab * clamp(dot(p, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
 	float w = exp(-dot(p, p) / radius);
 	vec4 s = texture(uT, vUv);
 	fragColor = mix(s + color * w, mix(s, color, w), replace);
@@ -250,12 +254,82 @@ Emitter makeShotEmitter(glm::vec2 pos, float aspect, uint32_t seed) {
 	e.spread = 360.0f;
 	e.push = 300.0f;
 	e.rate = 1.0f;
+	e.interval = 1.0f;
+	e.irregularity = 0.0f;
 	e.dropSize = 3.0f;
 	e.sizeVariation = 0.3f;
 	e.shotLength = 0.3f;
 	e.scatter = 0.7f;
 	e.colorMode = Emitter::RandomColor;
 	return e;
+}
+
+Emitter makeEmitterOfMode(int mode, int type, glm::vec2 pos, float angle, float aspect, uint32_t seed) {
+	if (mode == Emitter::Shots) {
+		Emitter e = makeShotEmitter(pos, aspect, seed);
+		if (type == Emitter::Line) {
+			const Emitter line = makeEmitter(Emitter::Line, pos, e.angle, aspect, seed);
+			e.type = Emitter::Line;
+			e.a = line.a;
+			e.b = line.b;
+		}
+		return e;
+	}
+	Emitter e = makeEmitter(type, pos, angle, aspect, seed);
+	if (mode == Emitter::Stream) {
+		// Una manguera: sale seguido, recto y con fuerza.
+		e.mode = Emitter::Stream;
+		e.push = 220.0f;
+		e.rate = 1.0f;          // caudal
+		e.dropSize = 2.5f;      // grosor
+		e.spread = 10.0f;
+		e.streamLength = 0.0f;  // sin fin
+	} else if (mode == Emitter::Single) {
+		// Un golpe de líquido, recto y fuerte, en cuanto empieza la simulación.
+		e.mode = Emitter::Single;
+		e.push = 400.0f;        // fuerza
+		e.dropSize = 4.0f;      // grosor
+		e.shotLength = 0.5f;    // duración
+		e.spread = 0.0f;
+		e.sizeVariation = 0.0f;
+	}
+	return e;
+}
+
+const std::vector<int>& emitterModeOrder() {
+	static const std::vector<int> order { Emitter::Drops, Emitter::Stream, Emitter::Shots, Emitter::Single };
+	return order;
+}
+
+const char* emitterModeLabel(int mode) {
+	switch (mode) {
+	case Emitter::Shots: return "Disparos";
+	case Emitter::Stream: return "Chorro continuo";
+	case Emitter::Single: return "Disparo único";
+	default: return "Gotas";
+	}
+}
+
+const std::vector<EmitterAddKind>& emitterAddKinds() {
+	static const std::vector<EmitterAddKind> kinds {
+		{ Emitter::Drops, Emitter::Point, "Gotas", "Suelta gotas sueltas sin parar." },
+		{ Emitter::Drops, Emitter::Line, "Gotas en línea", "Gotas repartidas a lo largo de una línea." },
+		{ Emitter::Stream, Emitter::Point, "Chorro continuo",
+			"Sale líquido seguido, como una manguera. Eliges cuándo empieza y cuánto dura." },
+		{ Emitter::Shots, Emitter::Point, "Disparos",
+			"Un chorro rápido de un color nuevo cada cierto tiempo (Separación), en cualquier dirección." },
+		{ Emitter::Single, Emitter::Point, "Disparo único", "Un solo golpe de líquido en el momento que elijas." },
+	};
+	return kinds;
+}
+
+const char* emitterModeBaseName(int mode) {
+	switch (mode) {
+	case Emitter::Shots: return "Disparos";
+	case Emitter::Stream: return "Chorro";
+	case Emitter::Single: return "Disparo";
+	default: return "Gotas";
+	}
 }
 
 std::vector<Emitter> legacyEmitters(int direction, int sources, float rate, float dropSize, float push, float wander, float aspect) {
@@ -456,14 +530,19 @@ void FluidSim::pass(ofShader& sh, ofFbo& target, const std::function<void(ofShad
 }
 
 void FluidSim::splat(float x, float y, float vx, float vy, const ofFloatColor& col, float amount, float radius, bool replaceVel) {
+	splatSegment({ x, y }, { x, y }, { vx, vy }, col, amount, radius, replaceVel);
+}
+
+void FluidSim::splatSegment(glm::vec2 a, glm::vec2 b, glm::vec2 v, const ofFloatColor& col, float amount, float radius, bool replaceVel) {
 	const float aspect = float(dyeW) / float(dyeH);
 	pass(shSplat, vel.write(), [&](ofShader& s) {
 		s.setUniformTexture("uT", vel.read().getTexture(), 0);
 		s.setUniform2f("texel", 1.0f / simW, 1.0f / simH);
 		s.setUniform1f("aspect", aspect);
 		s.setUniform1f("radius", radius);
-		s.setUniform4f("color", vx, vy, 0.0f, 0.0f);
-		s.setUniform2f("point", x, y);
+		s.setUniform4f("color", v.x, v.y, 0.0f, 0.0f);
+		s.setUniform2f("point", a.x, a.y);
+		s.setUniform2f("point2", b.x, b.y);
 		s.setUniform1f("replace", replaceVel ? 1.0f : 0.0f);
 	});
 	vel.swap();
@@ -473,7 +552,8 @@ void FluidSim::splat(float x, float y, float vx, float vy, const ofFloatColor& c
 		s.setUniform1f("aspect", aspect);
 		s.setUniform1f("radius", radius);
 		s.setUniform4f("color", col.r * amount, col.g * amount, col.b * amount, amount);
-		s.setUniform2f("point", x, y);
+		s.setUniform2f("point", a.x, a.y);
+		s.setUniform2f("point2", b.x, b.y);
 		s.setUniform1f("replace", 0.0f);
 	});
 	dye.swap();
@@ -492,32 +572,112 @@ void FluidSim::emit(float dt, const FluidParams& p) {
 			std::seed_seq seq { baseSeed, e.seed };
 			st.rng.seed(seq);
 			st.phase = st.rnd() * float(TWO_PI);
-			st.timer = st.rnd() * 0.3f; // la primera gota sale enseguida
+			// La primera gota sale enseguida. En Disparos, con Irregularidad 0, justo al empezar.
+			const float jitter = e.mode == Emitter::Shots ? glm::clamp(e.irregularity, 0.0f, 1.0f) : 1.0f;
+			st.timer = st.rnd() * 0.3f * jitter;
 			it = states.emplace(e.seed, std::move(st)).first;
 		}
 		EmitterState& st = it->second;
-		const bool shots = e.mode == Emitter::Shots;
-		// Disparos: esperan a «Empieza a los» y se paran al llegar a «Número de disparos».
-		// Con los dos a 0 todo va como antes (los mismos disparos con la misma semilla).
-		if (shots && simTime < e.shotStart) {
-			st.timer = 0.0f; // el primero sale justo al llegar a ese segundo
-		} else {
-			st.timer -= dt * std::max(e.rate, 0.0f);
-			for (int guard = 0; st.timer <= 0.0f && guard < (shots ? 2 : 16); ++guard) {
-				if (shots && e.shotCount > 0 && st.shotsFired >= e.shotCount) break;
-				st.timer += 0.5f + st.rnd();
-				if (shots) {
-					startShot(e, st, pal);
-					++st.shotsFired;
-				} else {
-					spawnDrop(e, st, pal);
-				}
-			}
-			st.timer = std::max(st.timer, 0.0f);
+		if (e.mode != Emitter::Stream) st.streaming = false;
+		if (e.mode == Emitter::Shots || e.mode == Emitter::Single) {
+			emitShots(e, st, pal, dt);
+			continue;
 		}
-		if (shots) advanceShot(st, dt);
-		else st.shotLeft = 0.0f; // al pasar de Disparos a Gotas, el disparo en curso se corta
+		st.shotLeft = 0.0f; // al pasar de Disparos a otro tipo, el disparo en curso se corta
+		if (e.mode == Emitter::Stream) {
+			emitStream(e, st, pal, dt);
+			continue;
+		}
+		// Gotas: de media «Gotas por segundo», con algo de variación al azar.
+		st.timer -= dt * std::max(e.rate, 0.0f);
+		for (int guard = 0; st.timer <= 0.0f && guard < 16; ++guard) {
+			st.timer += 0.5f + st.rnd();
+			spawnDrop(e, st, pal);
+		}
+		st.timer = std::max(st.timer, 0.0f);
 	}
+}
+
+// Disparos: esperan al primer disparo, salen cada «Separación» segundos (con Irregularidad, más o menos) y se
+// paran al llegar a «Número de disparos». Disparo único: uno solo, justo en su Momento.
+void FluidSim::emitShots(const Emitter& e, EmitterState& st, const FluidPalette& pal, float dt) {
+	if (e.mode == Emitter::Single) {
+		if (st.shotsFired == 0 && simTime >= e.shotStart) {
+			startShot(e, st, pal);
+			++st.shotsFired;
+		}
+		advanceShot(st, dt);
+		return;
+	}
+	if (simTime < e.shotStart) {
+		st.timer = 0.0f; // el primero sale justo al llegar a ese segundo
+	} else {
+		const float irr = glm::clamp(e.irregularity, 0.0f, 1.0f);
+		// El contador va en «separaciones»: llega a 0 cuando toca disparar. Con Separación exacta, un margen
+		// mínimo evita que un redondeo retrase un disparo un paso.
+		const float margin = (1.0f - irr) * 1e-4f;
+		st.timer -= dt / std::max(e.interval, 0.02f);
+		for (int guard = 0; st.timer <= margin && guard < 2; ++guard) {
+			if (e.shotCount > 0 && st.shotsFired >= e.shotCount) break;
+			// Siguiente: 1 separación exacta; con Irregularidad 1, entre 0,5 y 1,5 al azar (como antes de la v0.6).
+			st.timer += (1.0f - irr * 0.5f) + irr * st.rnd();
+			startShot(e, st, pal);
+			++st.shotsFired;
+		}
+		st.timer = std::max(st.timer, 0.0f);
+	}
+	advanceShot(st, dt);
+}
+
+// Chorro continuo: mientras dura, empuja líquido desde el emisor en cada paso, como una manguera.
+// En Línea sale a lo largo de toda la línea; con Recorrido se concentra en un punto que va y viene.
+void FluidSim::emitStream(const Emitter& e, EmitterState& st, const FluidPalette& pal, float dt) {
+	const bool on = simTime >= e.shotStart && (e.streamLength <= 0.0f || simTime < e.shotStart + e.streamLength);
+	if (!on) {
+		st.streaming = false;
+		return;
+	}
+	if (!st.streaming) {
+		st.streaming = true;
+		st.streamStart = simTime;
+		st.streamHue = st.rnd(); // Al azar: un tono nuevo cada vez que empieza
+	}
+	const float aspect = float(dyeW) / float(dyeH);
+	const glm::vec2 dir = angleDir(e.angle);
+	const glm::vec2 perp(-dir.y, dir.x);
+	const float wander = glm::clamp(e.wanderAmount, 0.0f, 1.0f);
+	const float t = simTime * e.wanderSpeed + st.phase;
+	glm::vec2 a, b;
+	if (e.type == Emitter::Line) {
+		const float sweep = 0.5f + 0.5f * std::sin(t);
+		a = glm::mix(e.a, e.b, glm::mix(0.0f, sweep, wander));
+		b = glm::mix(e.a, e.b, glm::mix(1.0f, sweep, wander));
+	} else {
+		const float off = std::sin(t) * wander * kWanderRange;
+		a = e.a + glm::vec2(perp.x * off / aspect, perp.y * off);
+		b = a;
+	}
+	a = glm::clamp(a, glm::vec2(0.002f), glm::vec2(0.998f));
+	b = glm::clamp(b, glm::vec2(0.002f), glm::vec2(0.998f));
+
+	// La dirección se mece suavemente dentro de la Apertura (sin saltos, igual a cualquier fps).
+	const float u = simTime - st.streamStart;
+	const float wobble = 0.6f * std::sin(u * 2.3f + st.phase) + 0.4f * std::sin(u * 5.9f + 1.7f * st.phase);
+	const float th = glm::radians(e.angle + 0.5f * glm::clamp(e.spread, 0.0f, 360.0f) * wobble);
+
+	ofFloatColor col(1.0f, 1.0f, 1.0f); // estilos de un solo color
+	if (pal.sat > 0.0f) {
+		float h, s, v;
+		rgbToHsv(e.color, h, s, v);
+		if (e.colorMode == Emitter::RandomColor) h = st.streamHue;
+		else if (e.colorMode == Emitter::WheelColor) h = std::fmod(h + e.hueStep / 360.0f * u, 1.0f); // grados por segundo
+		if (h < 0.0f) h += 1.0f;
+		col = hsv(h, s * pal.sat, v);
+	}
+	// La tinta depende del tiempo, no de los fps: el mismo chorro a 25 o a 60 fps.
+	const float amount = 0.6f * dt * 60.0f * std::max(e.rate, 0.0f);
+	const float radius = std::max(e.dropSize, 0.01f) * kDropScale;
+	splatSegment(a, b, glm::vec2(std::cos(th), std::sin(th)) * e.push, col, amount, radius, true);
 }
 
 // De dónde sale una gota o un disparo. Gasta un aleatorio (y dos más si hay Zona): con Zona 0 las gotas
