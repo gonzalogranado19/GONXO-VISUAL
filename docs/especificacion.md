@@ -39,6 +39,10 @@ Una ventana con paneles acoplables como Blender: **Visor** (resultado final, con
 **Editor de nodos** (Shift+A añadir, Ctrl+G agrupar), **Propiedades (N)** (parámetros, keyframes con I,
 expresiones, pestaña Output, cola de render) y **Línea de tiempo** (capas, keyframes, gráficas, marcadores).
 
+**Estado:** los paneles cambian de tamaño arrastrando la línea que los separa, se acoplan donde se quiera y la
+distribución se recuerda. Ctrl+Espacio pone el panel bajo el ratón a pantalla completa, como en Blender; el menú
+Ventana hace lo mismo y restablece la distribución inicial.
+
 ## Editor de nodos
 
 Entradas a la izquierda, salidas a la derecha y parámetros dentro. Cualquier parámetro puede recibir un cable de

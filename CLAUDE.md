@@ -70,4 +70,6 @@ fijos por fotograma (determinista), exportación PNG en la carpeta elegida (`src
 v0.6 – tipos de emisor (`docs/plan-v0.6.md`): hecha en la rama `feature/tipos-emisor` (formato 6). `Emitter::mode` =
 Gotas, Disparos, Chorro continuo o Disparo único; nombres y visibilidad de cada ajuste según el tipo en
 `emitterParamLabel` / `emitterParamUsed` (FluidNodes), compartidos por Propiedades, Nodos y línea de tiempo.
-**Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, ambilight o audio).
+Paneles (rama `feature/paneles`, sobre `feature/tipos-emisor`, sin cambio de formato): línea entre paneles de 5 px,
+Ctrl+Espacio maximiza el panel bajo el ratón (`ofApp::beginPanel` / `panelHidden`), menú Ventana con Restablecer.
+**Siguiente:** por decidir con Gonzalo (varios Fluidos, vídeo 6K, editor de gráficas, ambilight o audio).

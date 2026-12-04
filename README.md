@@ -38,6 +38,7 @@ o `compilar.bat` una vez), elegir **Release** y **x64** y pulsar F5.
 | Mayús+← / Mayús+→ | Inicio / fin del área de trabajo |
 | R | Ir al inicio (otra vez: reiniciar la simulación) |
 | Ctrl+K | Ajustes de la línea de tiempo (fps, duración, área de trabajo, bucle) |
+| Ctrl+Espacio | Panel bajo el ratón a pantalla completa / volver a todos (como en Blender) |
 | F12 / Ctrl+F12 | Exportar el fotograma actual / la secuencia PNG |
 | Ctrl+N / Ctrl+O / Ctrl+S | Nuevo / abrir / guardar proyecto (`.gonxo`) |
 | Ctrl+Z / Ctrl+Mayús+Z | Deshacer / rehacer |
@@ -102,7 +103,9 @@ y su Duración.
 Para empezar rápido con tinta de colores: **Archivo → Nuevo desde ejemplo → Tinta y disparos**
 (estilo Tinta luminosa con resplandor, un emisor de disparos y paredes cerradas).
 
-Los paneles se pueden arrastrar y acoplar donde quieras; la distribución se recuerda.
+Paneles: arrastra la línea oscura entre dos paneles para hacer uno más grande o más pequeño (se ilumina al pasar
+el ratón). Arrastrando su pestaña, un panel se mueve y se acopla en otro sitio. La distribución se recuerda;
+**Ventana → Restablecer distribución** la deja como al principio.
 Exportar (sección de Propiedades): elige la carpeta con **Elegir…**, el nombre y el rango (área de trabajo o
 toda la línea de tiempo) y pulsa **Exportar secuencia PNG**: salen `nombre_0000.png`, `nombre_0001.png`… a la
 resolución de salida. Sin carpeta elegida, se guardan en `bin\data\renders`.

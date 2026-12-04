@@ -82,6 +82,10 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 - Disparo único: un solo golpe de líquido en su «Momento», con Fuerza, Duración y Grosor.
 - Los menús Añadir (Mayús+A en el visor y en Nodos, y el botón «+ Añadir» de la lista de emisores) tienen Gotas,
   Gotas en línea, Chorro continuo, Disparos y Disparo único, cada uno con valores pensados para su tipo.
+- Ctrl+Espacio, como en Blender: el panel que está bajo el ratón (Visor, Nodos, Propiedades, Línea de tiempo o
+  Información) ocupa toda la ventana; otra vez Ctrl+Espacio y todos vuelven a su sitio y a su tamaño.
+- Menú Ventana: poner cualquier panel a pantalla completa, volver a todos y «Restablecer distribución» (los
+  paneles como al principio).
 
 ### Cambiado
 - Los emisores sustituyen a «Fuentes de líquido» (número de fuentes, dirección, ritmo, tamaño, empuje y
@@ -107,6 +111,8 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 - En la lista de emisores, «+ Punto» y «+ Línea» pasan a ser un solo botón «+ Añadir» con todos los tipos.
   En Propiedades, el antiguo «Tipo» (Punto / Línea) se llama ahora «Forma», y los ajustes van en grupos
   (Tiempo, Lugar, Color).
+- La línea entre dos paneles es más ancha (5 píxeles en vez de 2) y oscura, y se ilumina al pasar el ratón: es
+  fácil agarrarla y arrastrarla para hacer un panel más grande o más pequeño. El tamaño se recuerda.
 
 ### Corregido
 - En el buscador de Mayús+A del panel Nodos, el nombre y la categoría ya no se pegan.
