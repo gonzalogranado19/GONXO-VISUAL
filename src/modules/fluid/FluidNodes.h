@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FluidSim.h"
+#include "core/anim/Animation.h"
 #include "core/nodes/NodeGraph.h"
 
 #include <map>
@@ -56,6 +57,31 @@ bool syncFluidGraph(NodeGraph& g, const FluidParams& f);
 
 // Control del panel Propiedades para un parámetro del fluido: morado y bloqueado si lo mueve un nodo.
 bool fluidParamWidget(const char* key, FluidParams& f, const FluidDrive& d);
+
+// Animación (línea de tiempo). Cada parámetro animable tiene una ruta:
+//   "fluid.<clave>"            parámetros del fluido (los mismos que mueven los nodos)
+//   "emitter.<semilla>.<clave>" parámetros de un emisor
+std::string fluidPath(const std::string& key);
+std::string emitterPath(uint32_t seed, const std::string& key);
+// Semilla del emisor de una ruta "emitter.N...". false si no es de un emisor.
+bool emitterPathSeed(const std::string& path, uint32_t& seed);
+
+// Lee y escribe en el proyecto los parámetros animados, y les pone nombre para la línea de tiempo.
+class FluidAnimHost : public AnimHost {
+public:
+	explicit FluidAnimHost(FluidParams& f) : f(f) {}
+	bool read(const std::string& path, NodeValue& out) const override;
+	bool write(const std::string& path, const NodeValue& v) override;
+	std::string group(const std::string& path) const override;
+	std::string label(const std::string& path) const override;
+	int order(const std::string& path) const override;
+	bool isColor(const std::string& path) const override;
+	std::string format(const std::string& path) const override;
+
+private:
+	Emitter* emitter(const std::string& path, std::string& key) const;
+	FluidParams& f;
+};
 
 // Une el editor de nodos con el proyecto: lee y escribe los valores de Fluido y Emisor, crea, duplica y borra
 // emisores desde los nodos.

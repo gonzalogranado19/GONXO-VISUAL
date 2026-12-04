@@ -1,6 +1,7 @@
 #include "EmitterEditor.h"
 #include "FluidNodes.h"
 #include "core/Ui.h"
+#include "core/anim/AnimUi.h"
 #include "imgui_stdlib.h"
 
 #include <algorithm>
@@ -726,26 +727,46 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 	// Lo que mueve un nodo se ve en morado con el valor de este momento (now) y no se edita a mano.
 	const Emitter& now = shown(e);
 	const ImGuiSliderFlags keep = ImGuiSliderFlags_AlwaysClamp; // sin salirse del rango
+	// Deslizador con su rombo de keyframe a la izquierda.
+	const auto slider = [&](const char* key, float liveValue, const char* label, float* v, float min, float max, const char* fmt,
+		ImGuiSliderFlags flags) {
+		animBegin(emitterPath(e.seed, key));
+		const bool c = paramSlider(driven(e, key), liveValue, label, v, min, max, fmt, flags);
+		animEnd();
+		return c;
+	};
+	// La posición se anima con X e Y juntas (el centro del emisor; en Línea, mueve los dos extremos).
+	const std::vector<std::string> posPaths { emitterPath(e.seed, "x"), emitterPath(e.seed, "y") };
 	const bool posDriven = driven(e, "x") || driven(e, "y");
 	if (e.type == Emitter::Line) {
 		if (posDriven) {
 			glm::vec2 a = now.a, b = now.b;
+			animBegin(posPaths);
 			beginDriven();
 			ImGui::DragFloat2("Inicio", &a.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
 			endDriven();
+			animEnd();
+			animBegin(posPaths);
 			beginDriven();
 			ImGui::DragFloat2("Final", &b.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
 			endDriven();
+			animEnd();
 		} else {
+			animBegin(posPaths);
 			changed |= ImGui::DragFloat2("Inicio", &e.a.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
-			help("Extremo de la línea (X, Y). 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor.");
+			animEnd();
+			help("Extremo de la línea (X, Y). 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor.\n"
+				"El rombo anima la posición del centro de la línea.");
+			animBegin(posPaths);
 			changed |= ImGui::DragFloat2("Final", &e.b.x, 0.002f, 0.0f, 1.0f, "%.3f", keep);
+			animEnd();
 			help("El otro extremo de la línea.");
 		}
 	} else if (posDriven) {
 		// X e Y por separado: la que mueve un nodo, en morado; la otra se sigue editando a mano.
 		const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
 		const float w = (ImGui::CalcItemWidth() - spacing) * 0.5f;
+		animBegin(posPaths);
 		ImGui::PushID("posicion");
 		for (int i = 0; i < 2; ++i) {
 			if (i) ImGui::SameLine(0.0f, spacing);
@@ -764,16 +785,21 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		ImGui::SameLine(0.0f, spacing);
 		ImGui::TextUnformatted("Posición");
 		ImGui::PopID();
+		animEnd();
 	} else {
+		animBegin(posPaths);
 		if (ImGui::DragFloat2("Posición", &e.a.x, 0.002f, 0.0f, 1.0f, "%.3f", keep)) {
 			e.b = e.a;
 			changed = true;
 		}
-		help("X, Y dentro de la imagen. 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor (o G).");
+		animEnd();
+		help("X, Y dentro de la imagen. 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor (o G).\n"
+			"Con el ratón en el visor, I pone un keyframe de posición al emisor seleccionado.");
 	}
 
 	const char* dirHelp = "Hacia dónde salen las gotas: 0° derecha, 90° arriba, 180° izquierda, 270° abajo. "
 		"En el visor, arrastra la punta de la flecha (Ctrl: pasos de 15°).";
+	animBegin(emitterPath(e.seed, "angle"), ImGui::GetFrameHeight() * 1.9f);
 	if (driven(e, "angle")) {
 		float a = now.angle;
 		beginDriven();
@@ -782,42 +808,44 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 	} else {
 		changed |= angleDial("Dirección", e.angle, dirHelp);
 	}
-	changed |= paramSlider(driven(e, "spread"), now.spread, "Apertura", &e.spread, 0.0f, 360.0f, "%.0f°", keep);
+	animEnd();
+	changed |= slider("spread", now.spread, "Apertura", &e.spread, 0.0f, 360.0f, "%.0f°", keep);
 	help("Ancho del chorro. 0° = todas en la misma dirección; 360° = en cualquier dirección.");
-	changed |= paramSlider(driven(e, "push"), now.push, "Empuje", &e.push, 0.0f, kPushReference, "%.0f", ImGuiSliderFlags_None);
+	changed |= slider("push", now.push, "Empuje", &e.push, 0.0f, kPushReference, "%.0f", ImGuiSliderFlags_None);
 	help(shots ? "Velocidad de cada disparo. Es la longitud de la flecha en el visor."
 	           : "Fuerza con la que salen las gotas. Es la longitud de la flecha en el visor.");
 	if (shots) {
-		changed |= paramSlider(driven(e, "rate"), now.rate, "Disparos por seg.", &e.rate, 0.1f, 10.0f, "%.2f", ImGuiSliderFlags_Logarithmic | keep);
+		changed |= slider("rate", now.rate, "Disparos por seg.", &e.rate, 0.1f, 10.0f, "%.2f", ImGuiSliderFlags_Logarithmic | keep);
 		help("Cuántos disparos lanza cada segundo, de media (con algo de variación al azar).");
 		changed |= ImGui::SliderInt("Número de disparos", &e.shotCount, 0, 50, e.shotCount == 0 ? "sin fin" : "%d", keep);
 		help("Cuántos disparos lanza en total. 0 = sin fin. Con 1, un único disparo.\n"
 			"R reinicia la simulación y los vuelve a lanzar igual.");
-		changed |= paramSlider(driven(e, "shotStart"), now.shotStart, "Empieza a los", &e.shotStart, 0.0f, 120.0f, "%.1f s", ImGuiSliderFlags_None);
+		changed |= slider("shotStart", now.shotStart, "Empieza a los", &e.shotStart, 0.0f, 120.0f, "%.1f s", ImGuiSliderFlags_None);
 		help("Segundo en el que sale el primer disparo, contando desde que empieza la simulación (R). 0 = enseguida.");
-		changed |= paramSlider(driven(e, "shotLength"), now.shotLength, "Duración", &e.shotLength, 0.05f, 2.0f, "%.2f s", keep);
+		changed |= slider("shotLength", now.shotLength, "Duración", &e.shotLength, 0.05f, 2.0f, "%.2f s", keep);
 		help("Cuánto dura cada disparo. Más largo = cometa más larga.");
-		changed |= paramSlider(driven(e, "dropSize"), now.dropSize, "Grosor", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
+		changed |= slider("dropSize", now.dropSize, "Grosor", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
 		help("Grosor del chorro. Es el círculo que se ve alrededor del emisor punto.");
-		changed |= paramSlider(driven(e, "sizeVariation"), now.sizeVariation, "Variación grosor", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
+		changed |= slider("sizeVariation", now.sizeVariation, "Variación grosor", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
 		help("0 = todos los disparos iguales; 1 = unos mucho más gruesos que otros.");
 	} else {
-		changed |= paramSlider(driven(e, "rate"), now.rate, "Gotas por segundo", &e.rate, 0.1f, 30.0f, "%.1f", ImGuiSliderFlags_Logarithmic | keep);
+		changed |= slider("rate", now.rate, "Gotas por segundo", &e.rate, 0.1f, 30.0f, "%.1f", ImGuiSliderFlags_Logarithmic | keep);
 		help("Cuántas gotas suelta el emisor cada segundo.");
-		changed |= paramSlider(driven(e, "dropSize"), now.dropSize, "Tamaño de gota", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
+		changed |= slider("dropSize", now.dropSize, "Tamaño de gota", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
 		help("Es el círculo que se ve alrededor del emisor punto.");
-		changed |= paramSlider(driven(e, "sizeVariation"), now.sizeVariation, "Variación tamaño", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
+		changed |= slider("sizeVariation", now.sizeVariation, "Variación tamaño", &e.sizeVariation, 0.0f, 1.0f, "%.2f", keep);
 		help("0 = todas las gotas iguales; 1 = unas mucho más grandes que otras.");
 	}
-	changed |= paramSlider(driven(e, "scatter"), now.scatter, "Zona", &e.scatter, 0.0f, 1.0f, "%.2f", keep);
+	changed |= slider("scatter", now.scatter, "Zona", &e.scatter, 0.0f, 1.0f, "%.2f", keep);
 	help("De dónde sale cada gota o disparo. 0 = del emisor; 1 = de cualquier sitio de la imagen "
 		"(con el emisor en el centro). Es el óvalo fino del visor.");
-	changed |= paramSlider(driven(e, "wanderAmount"), now.wanderAmount, "Recorrido", &e.wanderAmount, 0.0f, 1.0f, "%.2f", keep);
+	changed |= slider("wanderAmount", now.wanderAmount, "Recorrido", &e.wanderAmount, 0.0f, 1.0f, "%.2f", keep);
 	help(e.type == Emitter::Line
 		? "0 = gotas por toda la línea. Más alto = salen de un punto que va y viene de punta a punta."
 		: "Cuánto se balancea el punto de lado a lado (la línea fina del visor).");
-	changed |= paramSlider(driven(e, "wanderSpeed"), now.wanderSpeed, "Vel. recorrido", &e.wanderSpeed, 0.0f, 5.0f, "%.2f", keep);
+	changed |= slider("wanderSpeed", now.wanderSpeed, "Vel. recorrido", &e.wanderSpeed, 0.0f, 5.0f, "%.2f", keep);
 	help("Lo rápido que va y viene el recorrido.");
+	animBegin(emitterPath(e.seed, "color"));
 	if (driven(e, "color")) {
 		ofFloatColor c = now.color;
 		beginDriven();
@@ -826,6 +854,7 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 	} else {
 		changed |= colorEdit("Color", e.color);
 	}
+	animEnd();
 	help("Color de las gotas. Se nota en los estilos que tiñen cada gota (Iridiscente, Perla, Tinta luminosa). "
 		"Con «Al azar» o «Rueda» cambia el tono, pero se mantienen la saturación y el brillo de este color.");
 	const char* colorModes[] = { "Fijo", "Al azar", "Rueda" };
@@ -833,7 +862,7 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 	help("Fijo: siempre este color.\nAl azar: un tono nuevo en cada gota o disparo.\n"
 		"Rueda: el tono avanza un paso cada vez, dando la vuelta a la rueda de color.");
 	if (e.colorMode == Emitter::WheelColor) {
-		changed |= paramSlider(driven(e, "hueStep"), now.hueStep, "Paso de color", &e.hueStep, 0.0f, 360.0f, "%.0f°", keep);
+		changed |= slider("hueStep", now.hueStep, "Paso de color", &e.hueStep, 0.0f, 360.0f, "%.0f°", keep);
 		help("Cuánto gira el tono cada vez. 137° reparte bien los colores; 10° hace un degradado lento.");
 	}
 

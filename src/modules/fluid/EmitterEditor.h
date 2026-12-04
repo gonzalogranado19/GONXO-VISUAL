@@ -31,6 +31,7 @@ public:
 	bool hideSelected(FluidParams& f);
 	bool revealAll(FluidParams& f);
 	bool hasSelection(const FluidParams& f) const { return selected >= 0 && selected < int(f.emitters.size()); }
+	uint32_t selectedSeed(const FluidParams& f) const { return hasSelection(f) ? f.emitters[selected].seed : 0; }
 
 	// Por semilla (desde el editor de nodos).
 	void select(const FluidParams& f, uint32_t seed);

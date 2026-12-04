@@ -1,6 +1,7 @@
 #include "FluidNodes.h"
 #include "EmitterEditor.h"
 #include "core/Ui.h"
+#include "core/anim/AnimUi.h"
 #include "core/nodes/CoreNodes.h"
 
 #include <algorithm>
@@ -390,6 +391,8 @@ bool fluidParamWidget(const char* key, FluidParams& f, const FluidDrive& d) {
 	const bool driven = d.isDriven(s.key);
 	FluidParams& live = const_cast<FluidParams&>(d.live); // solo lectura
 	bool changed = false;
+	// Rombo de keyframe a la izquierda (el dial de los ángulos ocupa casi dos filas).
+	animBegin(fluidPath(s.key), s.angle ? ImGui::GetFrameHeight() * 1.9f : 0.0f);
 	if (p->color) {
 		if (driven) {
 			ofFloatColor c = *p->color(live);
@@ -400,15 +403,17 @@ bool fluidParamWidget(const char* key, FluidParams& f, const FluidDrive& d) {
 			changed = colorEdit(label.c_str(), *p->color(f));
 		}
 	} else if (s.angle) {
+		// El (?) lo dibuja el dial, a la altura de su casilla.
 		if (driven) {
 			float v = *p->number(live);
 			beginDriven();
-			angleDial(label.c_str(), v, s.help.empty() ? nullptr : s.help.c_str()); // el (?) a la altura de la casilla
+			angleDial(label.c_str(), v, s.help.empty() ? nullptr : s.help.c_str());
 			endDriven();
-			return false;
 		} else {
-			return angleDial(label.c_str(), *p->number(f), s.help.c_str());
+			changed = angleDial(label.c_str(), *p->number(f), s.help.c_str());
 		}
+		animEnd();
+		return changed;
 	} else {
 		const ImGuiSliderFlags flags = s.log ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None;
 		if (driven) {
@@ -420,8 +425,124 @@ bool fluidParamWidget(const char* key, FluidParams& f, const FluidDrive& d) {
 			changed = ImGui::SliderFloat(label.c_str(), p->number(f), s.min, s.max, s.format.c_str(), flags);
 		}
 	}
+	animEnd();
 	if (!s.help.empty()) help(s.help.c_str());
 	return changed;
+}
+
+//--------------------------------------------------------------
+std::string fluidPath(const std::string& key) {
+	return "fluid." + key;
+}
+
+std::string emitterPath(uint32_t seed, const std::string& key) {
+	return "emitter." + std::to_string(seed) + "." + key;
+}
+
+bool emitterPathSeed(const std::string& path, uint32_t& seed) {
+	const std::string prefix = "emitter.";
+	if (path.compare(0, prefix.size(), prefix) != 0) return false;
+	const size_t dot = path.find('.', prefix.size());
+	if (dot == std::string::npos || dot == prefix.size()) return false;
+	try {
+		seed = uint32_t(std::stoul(path.substr(prefix.size(), dot - prefix.size())));
+	} catch (...) {
+		return false;
+	}
+	return true;
+}
+
+namespace {
+
+// "fluid.glow" -> definición del parámetro del fluido.
+const FluidParamDef* fluidDefOf(const std::string& path) {
+	const std::string prefix = "fluid.";
+	if (path.compare(0, prefix.size(), prefix) != 0) return nullptr;
+	return findFluidParam(path.substr(prefix.size()));
+}
+
+}
+
+Emitter* FluidAnimHost::emitter(const std::string& path, std::string& key) const {
+	uint32_t seed = 0;
+	if (!emitterPathSeed(path, seed)) return nullptr;
+	key = path.substr(path.find('.', 8) + 1);
+	for (auto& e : f.emitters) {
+		if (e.seed == seed) return &e;
+	}
+	return nullptr;
+}
+
+bool FluidAnimHost::read(const std::string& path, NodeValue& out) const {
+	if (const FluidParamDef* p = fluidDefOf(path)) {
+		if (p->number) out = NodeValue(*p->number(f));
+		else out = fromColor(*p->color(f));
+		return true;
+	}
+	std::string key;
+	Emitter* e = emitter(path, key);
+	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
+	if (!p) return false;
+	out = readEmitter(*e, *p);
+	return true;
+}
+
+bool FluidAnimHost::write(const std::string& path, const NodeValue& v) {
+	if (const FluidParamDef* p = fluidDefOf(path)) {
+		if (p->number) *p->number(f) = limit(p->socket, v.x);
+		else *p->color(f) = toColor(v);
+		return true;
+	}
+	std::string key;
+	Emitter* e = emitter(path, key);
+	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
+	if (!p) return false;
+	writeEmitter(*e, *p, v);
+	return true;
+}
+
+std::string FluidAnimHost::group(const std::string& path) const {
+	if (fluidDefOf(path)) return "Fluido";
+	std::string key;
+	const Emitter* e = emitter(path, key);
+	return e ? e->name : "?";
+}
+
+std::string FluidAnimHost::label(const std::string& path) const {
+	if (const FluidParamDef* p = fluidDefOf(path)) return p->socket.section + " / " + p->socket.label;
+	std::string key;
+	const Emitter* e = emitter(path, key);
+	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
+	if (!p) return path;
+	const bool shots = e->mode == Emitter::Shots;
+	if (key == "rate") return shots ? "Disparos por seg." : "Gotas por segundo";
+	if (key == "dropSize") return shots ? "Grosor" : "Tamaño de gota";
+	return p->socket.label;
+}
+
+int FluidAnimHost::order(const std::string& path) const {
+	if (const FluidParamDef* p = fluidDefOf(path)) return int(p - fluidParamDefs().data());
+	std::string key;
+	const Emitter* e = emitter(path, key);
+	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
+	if (!p) return 1 << 30;
+	return 1000 * (int(e - f.emitters.data()) + 1) + int(p - emitterParamDefs().data());
+}
+
+bool FluidAnimHost::isColor(const std::string& path) const {
+	if (const FluidParamDef* p = fluidDefOf(path)) return p->color != nullptr;
+	std::string key;
+	const Emitter* e = emitter(path, key);
+	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
+	return p && p->color != nullptr;
+}
+
+std::string FluidAnimHost::format(const std::string& path) const {
+	if (const FluidParamDef* p = fluidDefOf(path)) return p->socket.format;
+	std::string key;
+	const Emitter* e = emitter(path, key);
+	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
+	return p ? p->socket.format : "%.2f";
 }
 
 //--------------------------------------------------------------
