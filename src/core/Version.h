@@ -15,5 +15,9 @@ constexpr const char* kVersion = "0.1.0";
 // 6 = v0.6 (tipos de emisor: "mode" 2 = Chorro continuo y 3 = Disparo único; "interval", "irregularity" y
 //     "streamLength". Los Disparos antiguos pasan de disparos por segundo a Separación = 1 / disparos por segundo
 //     con Irregularidad 1, y sus keyframes y cables de "rate" a "interval").
-constexpr int kProjectFormat = 6;
+// 7 = v0.7 (composiciones: "compositions", cada una con varios Fluidos, sus emisores, nodos, línea de tiempo y
+//     keyframes, y "general" con las capas. Un proyecto antiguo pasa a «Composición 1» y una general con una capa
+//     de ella; el Color principal pasa a los emisores y el Fondo al nodo Salida, para que se vea igual).
+//     Las composiciones sueltas (.gonxocomp) llevan "kind": "composition" y "composition".
+constexpr int kProjectFormat = 7;
 }
