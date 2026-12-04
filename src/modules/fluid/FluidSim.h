@@ -127,7 +127,9 @@ public:
 	bool setup(int outW, int outH, int quality);
 	void reset(uint32_t seed);
 	void update(float dt, const FluidParams& p);
-	void render(ofFbo& target, const FluidParams& p);
+	// view: parte de la imagen que se dibuja en target (x, y, ancho, alto; 0..1 con y hacia arriba).
+	// Por defecto, la imagen entera. El visor ampliado dibuja solo lo que se ve.
+	void render(ofFbo& target, const FluidParams& p, const glm::vec4& view = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
 
 	bool isReady() const { return ready; }
 	glm::ivec2 simSize() const { return { simW, simH }; }
@@ -168,7 +170,7 @@ private:
 	void spawnDrop(const Emitter& e, EmitterState& st, const FluidPalette& pal);
 	void startShot(const Emitter& e, EmitterState& st, const FluidPalette& pal);
 	void advanceShot(EmitterState& st, float dt);
-	void show(ofFbo& target, const FluidParams& p, float glowAmount);
+	void show(ofFbo& target, const FluidParams& p, float glowAmount, const glm::vec4& view = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
 	float buildGlow(const FluidParams& p); // devuelve el factor que normaliza el resplandor
 
 	ofShader shSplat, shAdvect, shDiv, shCurl, shVort, shForce, shPressure, shGrad, shScale, shEdge, shShow;

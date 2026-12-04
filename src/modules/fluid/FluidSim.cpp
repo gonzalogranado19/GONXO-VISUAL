@@ -115,11 +115,13 @@ uniform sampler2D uD; uniform sampler2D uGlow; uniform vec2 dTexel;
 uniform vec3 bg; uniform vec3 c1; uniform vec3 c2; uniform vec3 c3;
 uniform float metal; uniform float shine; uniform float relief; uniform float edge; uniform float ink; uniform float shadow;
 uniform float emissive; uniform float inkGain; uniform float inkRelief; uniform float glow;
+uniform vec4 view; // parte de la imagen que se dibuja (x, y, ancho, alto): el zoom del visor
+vec2 uv;
 float h(vec2 p){ return texture(uD, p).a; }
 float lum(vec2 p){ vec3 t = texture(uD, p).rgb; return max(t.r, max(t.g, t.b)); }
 vec3 inkColor(vec4 c){
-	float sx = lum(vUv + vec2(dTexel.x, 0.0)) - lum(vUv - vec2(dTexel.x, 0.0));
-	float sy = lum(vUv + vec2(0.0, dTexel.y)) - lum(vUv - vec2(0.0, dTexel.y));
+	float sx = lum(uv + vec2(dTexel.x, 0.0)) - lum(uv - vec2(dTexel.x, 0.0));
+	float sy = lum(uv + vec2(0.0, dTexel.y)) - lum(uv - vec2(0.0, dTexel.y));
 	vec3 n = normalize(vec3(-sx * inkRelief * 6.0, -sy * inkRelief * 6.0, 1.0));
 	vec3 L = normalize(vec3(-0.35, 0.55, 1.0));
 	float dif = mix(1.0, clamp(dot(n, L) * 1.2, 0.45, 1.3), min(inkRelief, 1.0));
@@ -128,13 +130,14 @@ vec3 inkColor(vec4 c){
 	return bg + col * dif + sp * min(max(col.r, max(col.g, col.b)), 1.0);
 }
 void main(){
-	vec4 c = texture(uD, vUv); float a = c.a;
+	uv = view.xy + vUv * view.zw;
+	vec4 c = texture(uD, uv); float a = c.a;
 	if (emissive > 0.5) {
-		fragColor = vec4(inkColor(c) + texture(uGlow, vUv).rgb * glow, 1.0);
+		fragColor = vec4(inkColor(c) + texture(uGlow, uv).rgb * glow, 1.0);
 		return;
 	}
-	float hx = h(vUv + vec2(dTexel.x, 0.0)) - h(vUv - vec2(dTexel.x, 0.0));
-	float hy = h(vUv + vec2(0.0, dTexel.y)) - h(vUv - vec2(0.0, dTexel.y));
+	float hx = h(uv + vec2(dTexel.x, 0.0)) - h(uv - vec2(dTexel.x, 0.0));
+	float hy = h(uv + vec2(0.0, dTexel.y)) - h(uv - vec2(0.0, dTexel.y));
 	vec3 n = normalize(vec3(-hx * relief, -hy * relief, 1.0));
 	vec3 L = normalize(vec3(-0.45, 0.65, 0.9));
 	float dif = max(dot(n, L), 0.0);
@@ -150,9 +153,9 @@ void main(){
 	float rim = 1.0 - n.z;
 	vec3 col = mix(base * (0.3 + 0.8 * dif), mc, metal) + sp * c3 + rim * rim * 0.35 * c3;
 	float cov = smoothstep(edge * 0.45, edge, a);
-	float s = smoothstep(0.0, edge, texture(uD, vUv + vec2(-0.006, 0.01)).a);
+	float s = smoothstep(0.0, edge, texture(uD, uv + vec2(-0.006, 0.01)).a);
 	vec3 b = bg * (1.0 - shadow * s * (1.0 - cov));
-	fragColor = vec4(mix(b, col, cov) + texture(uGlow, vUv).rgb * glow, 1.0);
+	fragColor = vec4(mix(b, col, cov) + texture(uGlow, uv).rgb * glow, 1.0);
 })";
 
 // Resplandor: se queda con lo que pasa del umbral (con rodilla suave) y lo reduce a la mitad.
@@ -685,7 +688,7 @@ void FluidSim::update(float dt, const FluidParams& p) {
 	if (blend) glEnable(GL_BLEND);
 }
 
-void FluidSim::render(ofFbo& target, const FluidParams& p) {
+void FluidSim::render(ofFbo& target, const FluidParams& p, const glm::vec4& view) {
 	if (!ready || !target.isAllocated()) return;
 	GLint prevFbo = 0, prevViewport[4], blendFunc[4];
 	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
@@ -699,7 +702,7 @@ void FluidSim::render(ofFbo& target, const FluidParams& p) {
 
 	// El resplandor se calcula a resolución de tinta: se ve igual en el visor y en el PNG 6K.
 	const float glowAmount = p.glow > 0.0f ? p.glow * buildGlow(p) : 0.0f;
-	show(target, p, glowAmount);
+	show(target, p, glowAmount, view);
 
 	glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
 	glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
@@ -708,7 +711,7 @@ void FluidSim::render(ofFbo& target, const FluidParams& p) {
 	else glDisable(GL_BLEND);
 }
 
-void FluidSim::show(ofFbo& target, const FluidParams& p, float glowAmount) {
+void FluidSim::show(ofFbo& target, const FluidParams& p, float glowAmount, const glm::vec4& view) {
 	const auto& pal = fluidPalettes()[std::clamp(p.palette, 0, int(fluidPalettes().size()) - 1)];
 	// El color principal tiñe ligeramente la sombra de la paleta (c1).
 	const glm::vec3 main(p.mainColor.r, p.mainColor.g, p.mainColor.b);
@@ -733,6 +736,7 @@ void FluidSim::show(ofFbo& target, const FluidParams& p, float glowAmount) {
 		s.setUniform1f("inkGain", p.inkGain);
 		s.setUniform1f("inkRelief", p.inkRelief);
 		s.setUniform1f("glow", glowAmount);
+		s.setUniform4f("view", view);
 	});
 }
 
