@@ -37,16 +37,34 @@ const char* kHead = "#version 330\nin vec2 vUv; in vec2 vL; in vec2 vR; in vec2 
 
 // Mancha gaussiana: suma color (replace = 0) o lleva el valor hacia color (replace = 1, chorro constante).
 // A lo largo del segmento point-point2 (chorro de un emisor línea); con point2 = point es una mancha redonda.
+// strength multiplica la mancha (1 = normal; el Arrastre de la Cometa lleva el líquido solo en parte).
 const char* kSplat = R"(
 uniform sampler2D uT; uniform float aspect; uniform float radius; uniform vec4 color; uniform vec2 point; uniform vec2 point2;
-uniform float replace;
+uniform float replace; uniform float strength;
 void main(){
 	vec2 ab = point2 - point; ab.x *= aspect;
 	vec2 p = vUv - point; p.x *= aspect;
 	p -= ab * clamp(dot(p, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
-	float w = exp(-dot(p, p) / radius);
+	float w = exp(-dot(p, p) / radius) * strength;
 	vec4 s = texture(uT, vUv);
 	fragColor = mix(s + color * w, mix(s, color, w), replace);
+})";
+
+// Bolas de las Cometas, hasta 16, encima de la tinta. Cada una es una cúpula (más tinta en el centro que en el
+// borde): así el estilo le da volumen, reflejos y relieve como a una gota, y en Tinta luminosa brilla más en el centro.
+const char* kBall = R"(
+uniform sampler2D uT; uniform float aspect; uniform int count;
+uniform vec2 pos[16]; uniform float rad[16]; uniform vec4 col[16];
+void main(){
+	vec4 s = texture(uT, vUv);
+	for (int i = 0; i < 16; ++i) {
+		if (i >= count) break;
+		vec2 p = vUv - pos[i]; p.x *= aspect;
+		float q = length(p) / max(rad[i], 1e-5);
+		float h = sqrt(clamp(1.0 - q * q, 0.0, 1.0));
+		s = s * (1.0 - h) + col[i] * h;
+	}
+	fragColor = s;
 })";
 
 const char* kAdvect = R"(
@@ -278,6 +296,16 @@ Emitter makeShotEmitter(glm::vec2 pos, float aspect, uint32_t seed) {
 }
 
 Emitter makeEmitterOfMode(int mode, int type, glm::vec2 pos, float angle, float aspect, uint32_t seed) {
+	if (mode == Emitter::Comet) {
+		// Una bola que ya se mueve (Recorrido de lado a lado): se ve la estela sin poner keyframes.
+		Emitter e = makeEmitter(Emitter::Point, pos, 0.0f, aspect, seed);
+		e.mode = Emitter::Comet;
+		e.dropSize = 3.0f;      // tamaño de la bola
+		e.wanderAmount = 0.6f;
+		e.wanderSpeed = 2.5f;
+		e.spread = 0.0f;
+		return e;
+	}
 	if (mode == Emitter::Shots) {
 		Emitter e = makeShotEmitter(pos, aspect, seed);
 		if (type == Emitter::Line) {
@@ -309,8 +337,30 @@ Emitter makeEmitterOfMode(int mode, int type, glm::vec2 pos, float angle, float 
 	return e;
 }
 
+void setEmitterMode(Emitter& e, int mode) {
+	e.mode = std::clamp(mode, 0, int(Emitter::Comet));
+	if (e.mode == Emitter::Comet && e.type == Emitter::Line) {
+		e.a = (e.a + e.b) * 0.5f;
+		e.b = e.a;
+		e.type = Emitter::Point;
+	}
+}
+
+glm::vec2 cometPosition(const Emitter& e, float t, float aspect) {
+	const float wander = glm::clamp(e.wanderAmount, 0.0f, 1.0f);
+	if (wander <= 0.0f) return e.a;
+	// Va y viene en la Dirección, empezando en el emisor (distancias en altos de imagen, como el resto).
+	const glm::vec2 d = angleDir(e.angle);
+	const float off = std::sin(t * e.wanderSpeed) * wander * kWanderRange;
+	return e.a + glm::vec2(d.x * off / std::max(aspect, 0.01f), d.y * off);
+}
+
+float cometRadius(const Emitter& e) {
+	return std::sqrt(std::max(e.dropSize, 0.01f) * kDropScale);
+}
+
 const std::vector<int>& emitterModeOrder() {
-	static const std::vector<int> order { Emitter::Drops, Emitter::Stream, Emitter::Shots, Emitter::Single };
+	static const std::vector<int> order { Emitter::Drops, Emitter::Stream, Emitter::Shots, Emitter::Single, Emitter::Comet };
 	return order;
 }
 
@@ -319,6 +369,7 @@ const char* emitterModeLabel(int mode) {
 	case Emitter::Shots: return "Disparos";
 	case Emitter::Stream: return "Chorro continuo";
 	case Emitter::Single: return "Disparo único";
+	case Emitter::Comet: return "Cometa";
 	default: return "Gotas";
 	}
 }
@@ -332,6 +383,9 @@ const std::vector<EmitterAddKind>& emitterAddKinds() {
 		{ Emitter::Shots, Emitter::Point, "Disparos",
 			"Un chorro rápido de un color nuevo cada cierto tiempo (Separación), en cualquier dirección." },
 		{ Emitter::Single, Emitter::Point, "Disparo único", "Un solo golpe de líquido en el momento que elijas." },
+		{ Emitter::Comet, Emitter::Point, "Cometa",
+			"Una bola que se mueve (con keyframes de posición, un oscilador o Recorrido) y deja una estela: "
+			"cuanto más rápido va, más estela." },
 	};
 	return kinds;
 }
@@ -341,6 +395,7 @@ const char* emitterModeBaseName(int mode) {
 	case Emitter::Shots: return "Disparos";
 	case Emitter::Stream: return "Chorro";
 	case Emitter::Single: return "Disparo";
+	case Emitter::Comet: return "Cometa";
 	default: return "Gotas";
 	}
 }
@@ -444,6 +499,7 @@ bool FluidSim::buildShaders() {
 		{ &shPressure, kPressure, "pressure" }, { &shGrad, kGradient, "gradient" }, { &shScale, kScale, "scale" },
 		{ &shEdge, kEdge, "edge" }, { &shShow, kShow, "show" },
 		{ &shGlowPre, kGlowPre, "glow-pre" }, { &shGlowDown, kGlowDown, "glow-down" }, { &shGlowUp, kGlowUp, "glow-up" },
+		{ &shBall, kBall, "ball" },
 	};
 	for (const auto& it : items) {
 		bool ok = it.sh->setupShaderFromSource(GL_VERTEX_SHADER, kVertex)
@@ -537,6 +593,7 @@ bool FluidSim::setup(int outW, int outH, int quality) {
 void FluidSim::reset(uint32_t seed) {
 	baseSeed = seed;
 	simTime = 0;
+	stepCount = 0;
 	states.clear();
 	if (!ready) return;
 	for (ofFbo* f : { &vel.a, &vel.b, &pres.a, &pres.b, &divergence, &curlTex, &dye.a, &dye.b }) clear(*f);
@@ -558,29 +615,25 @@ void FluidSim::splat(float x, float y, float vx, float vy, const ofFloatColor& c
 }
 
 void FluidSim::splatSegment(glm::vec2 a, glm::vec2 b, glm::vec2 v, const ofFloatColor& col, float amount, float radius, bool replaceVel) {
+	splatField(vel, a, b, glm::vec4(v.x, v.y, 0.0f, 0.0f), radius, replaceVel ? 1.0f : 0.0f, 1.0f);
+	splatField(dye, a, b, glm::vec4(col.r * amount, col.g * amount, col.b * amount, amount), radius, 0.0f, 1.0f);
+}
+
+void FluidSim::splatField(Pair& field, glm::vec2 a, glm::vec2 b, const glm::vec4& value, float radius, float replace, float strength) {
 	const float aspect = float(dyeW) / float(dyeH);
-	pass(shSplat, vel.write(), [&](ofShader& s) {
-		s.setUniformTexture("uT", vel.read().getTexture(), 0);
-		s.setUniform2f("texel", 1.0f / simW, 1.0f / simH);
+	ofFbo& src = field.read();
+	pass(shSplat, field.write(), [&](ofShader& s) {
+		s.setUniformTexture("uT", src.getTexture(), 0);
+		s.setUniform2f("texel", 1.0f / src.getWidth(), 1.0f / src.getHeight());
 		s.setUniform1f("aspect", aspect);
 		s.setUniform1f("radius", radius);
-		s.setUniform4f("color", v.x, v.y, 0.0f, 0.0f);
+		s.setUniform4f("color", value);
 		s.setUniform2f("point", a.x, a.y);
 		s.setUniform2f("point2", b.x, b.y);
-		s.setUniform1f("replace", replaceVel ? 1.0f : 0.0f);
+		s.setUniform1f("replace", replace);
+		s.setUniform1f("strength", strength);
 	});
-	vel.swap();
-	pass(shSplat, dye.write(), [&](ofShader& s) {
-		s.setUniformTexture("uT", dye.read().getTexture(), 0);
-		s.setUniform2f("texel", 1.0f / dyeW, 1.0f / dyeH);
-		s.setUniform1f("aspect", aspect);
-		s.setUniform1f("radius", radius);
-		s.setUniform4f("color", col.r * amount, col.g * amount, col.b * amount, amount);
-		s.setUniform2f("point", a.x, a.y);
-		s.setUniform2f("point2", b.x, b.y);
-		s.setUniform1f("replace", 0.0f);
-	});
-	dye.swap();
+	field.swap();
 }
 
 void FluidSim::emit(float dt, const std::vector<Emitter>& emitters) {
@@ -598,6 +651,8 @@ void FluidSim::emit(float dt, const std::vector<Emitter>& emitters) {
 			// La primera gota sale enseguida. En Disparos, con Irregularidad 0, justo al empezar.
 			const float jitter = e.mode == Emitter::Shots ? glm::clamp(e.irregularity, 0.0f, 1.0f) : 1.0f;
 			st.timer = st.rnd() * 0.3f * jitter;
+			// Cometa: su tono en el modo de color Al azar (un aleatorio más, solo en las Cometas).
+			if (e.mode == Emitter::Comet) st.streamHue = st.rnd();
 			it = states.emplace(e.seed, std::move(st)).first;
 		}
 		EmitterState& st = it->second;
@@ -609,6 +664,10 @@ void FluidSim::emit(float dt, const std::vector<Emitter>& emitters) {
 		st.shotLeft = 0.0f; // al pasar de Disparos a otro tipo, el disparo en curso se corta
 		if (e.mode == Emitter::Stream) {
 			emitStream(e, st, dt);
+			continue;
+		}
+		if (e.mode == Emitter::Comet) {
+			emitComet(e, st, dt);
 			continue;
 		}
 		// Gotas: de media «Gotas por segundo», con algo de variación al azar.
@@ -703,6 +762,64 @@ void FluidSim::emitStream(const Emitter& e, EmitterState& st, float dt) {
 	splatSegment(a, b, glm::vec2(std::cos(th), std::sin(th)) * e.push, col, amount, radius, true);
 }
 
+// Cometa: la bola no se suelta en el líquido (se dibuja encima en render). En cada paso deja tinta a lo largo de lo
+// que ha recorrido desde el paso anterior (sin huecos aunque vaya muy rápido), más cuanto más rápido va, y arrastra
+// el líquido que toca. La velocidad sale de dónde estaba y dónde está, que dependen solo de la animación y el
+// tiempo: el mismo fotograma sale siempre igual.
+void FluidSim::emitComet(const Emitter& e, EmitterState& st, float dt) {
+	const float aspect = float(dyeW) / float(dyeH);
+	const glm::vec2 pos = cometPosition(e, simTime, aspect);
+	const bool hadPrev = stepCount > 0 && st.cometStep + 1 == stepCount;
+	const glm::vec2 prev = hadPrev ? st.cometPos : pos;
+	st.cometPos = pos;
+	st.cometStep = stepCount;
+	const glm::vec2 move = pos - prev;
+	const float dist = glm::length(glm::vec2(move.x * aspect, move.y)); // en altos de imagen
+	// Un salto (keyframe Mantener, o el emisor llevado a otro sitio de golpe) no deja raya ni empuja.
+	if (dist > 0.25f || dt <= 0.0f) {
+		st.cometSpeed = 0.0f;
+		return;
+	}
+	const float speed = dist / dt;
+	const float lo = std::max(e.trailMinSpeed, 0.0f);
+	const float hi = std::max(e.trailMaxSpeed, lo + 0.01f);
+	const float f = glm::clamp((speed - lo) / (hi - lo), 0.0f, 1.0f);
+	st.cometSpeed = f;
+	const float r = cometRadius(e);
+
+	// Arrastre: el líquido que toca la bola se mueve con ella (en parte). Quieta, lo frena, como un objeto.
+	const float drag = glm::clamp(e.drag, 0.0f, 1.0f);
+	if (drag > 0.0f) {
+		// La velocidad del líquido va en celdas de simulación por segundo.
+		const glm::vec2 v = move / dt * glm::vec2(float(simW), float(simH));
+		splatField(vel, prev, pos, glm::vec4(v.x, v.y, 0.0f, 0.0f), r * r, 1.0f, drag);
+	}
+	// Estela: más rápido = más tinta y más ancha. La cantidad va por distancia recorrida (con muchos pasos cortos
+	// las manchas se pisan): así sale igual a 25 que a 60 fps.
+	if (f > 0.0f && e.trailAmount > 0.0f) {
+		const float half = r * std::max(e.trailWidth, 0.01f) * (0.5f + 0.5f * f);
+		const float amount = e.trailAmount * f * dist / (dist + 1.77f * half);
+		const ofFloatColor c = cometColor(e, &st);
+		splatField(dye, prev, pos, glm::vec4(c.r * amount, c.g * amount, c.b * amount, amount), half * half, 0.0f, 1.0f);
+	}
+}
+
+// Color de la bola y de la estela ahora: Fijo (tal cual), Al azar (un tono para toda la simulación), Rueda (el tono
+// gira «Paso de color» grados por segundo) o Según velocidad (del Color al Color rápido).
+ofFloatColor FluidSim::cometColor(const Emitter& e, const EmitterState* st) const {
+	if (e.colorMode == Emitter::SpeedColor) {
+		const float f = st ? st->cometSpeed : 0.0f;
+		return ofFloatColor(glm::mix(e.color.r, e.color2.r, f), glm::mix(e.color.g, e.color2.g, f), glm::mix(e.color.b, e.color2.b, f));
+	}
+	if (e.colorMode == Emitter::FixedColor) return e.color;
+	float h, s, v;
+	rgbToHsv(e.color, h, s, v);
+	if (e.colorMode == Emitter::RandomColor) h = st ? st->streamHue : h;
+	else if (e.colorMode == Emitter::WheelColor) h = std::fmod(h + e.hueStep / 360.0f * simTime, 1.0f);
+	if (h < 0.0f) h += 1.0f;
+	return hsv(h, s, v);
+}
+
 // De dónde sale una gota o un disparo. Gasta un aleatorio (y dos más si hay Zona): con Zona 0 las gotas
 // salen exactamente igual que en la v0.2.
 glm::vec2 FluidSim::spawnPos(const Emitter& e, EmitterState& st) {
@@ -791,6 +908,7 @@ void FluidSim::update(float dt, const FluidParams& p, const std::vector<Emitter>
 	glDisable(GL_BLEND);
 
 	simTime += dt;
+	++stepCount;
 	emit(dt, emitters);
 	const glm::vec2 g = angleDir(p.gravityAngle);
 	const glm::vec2 st(1.0f / simW, 1.0f / simH), dt2(1.0f / dyeW, 1.0f / dyeH);
@@ -870,7 +988,7 @@ void FluidSim::update(float dt, const FluidParams& p, const std::vector<Emitter>
 	if (blend) glEnable(GL_BLEND);
 }
 
-void FluidSim::render(ofFbo& target, const FluidParams& p, const glm::vec4& view) {
+void FluidSim::render(ofFbo& target, const FluidParams& p, const glm::vec4& view, const std::vector<Emitter>* emitters) {
 	if (!ready || !target.isAllocated()) return;
 	GLint prevFbo = 0, prevViewport[4], blendFunc[4];
 	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
@@ -882,9 +1000,12 @@ void FluidSim::render(ofFbo& target, const FluidParams& p, const glm::vec4& view
 	const GLboolean blend = glIsEnabled(GL_BLEND);
 	glDisable(GL_BLEND);
 
+	// Las bolas de las Cometas, encima de la tinta: toman la textura del estilo y su resplandor.
+	shownDye = emitters && drawBalls(*emitters) ? &dye.write() : &dye.read();
 	// El resplandor se calcula a resolución de tinta: se ve igual en el visor y en el PNG 6K.
 	const float glowAmount = p.glow > 0.0f ? p.glow * buildGlow(p) : 0.0f;
 	show(target, p, glowAmount, view);
+	shownDye = nullptr;
 
 	glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
 	glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
@@ -893,11 +1014,49 @@ void FluidSim::render(ofFbo& target, const FluidParams& p, const glm::vec4& view
 	else glDisable(GL_BLEND);
 }
 
+bool FluidSim::drawBalls(const std::vector<Emitter>& emitters) {
+	constexpr int kMax = 16; // como en el shader
+	float pos[kMax * 2], rad[kMax], col[kMax * 4];
+	int n = 0;
+	const float aspect = float(dyeW) / float(dyeH);
+	bool anySolo = false;
+	for (const auto& e : emitters) anySolo |= e.enabled && e.solo;
+	for (const auto& e : emitters) {
+		if (n >= kMax) break;
+		if (e.mode != Emitter::Comet || !e.enabled || (anySolo && !e.solo) || e.ballAmount <= 0.0f) continue;
+		const auto it = states.find(e.seed);
+		const ofFloatColor c = cometColor(e, it == states.end() ? nullptr : &it->second);
+		const glm::vec2 p = cometPosition(e, simTime, aspect);
+		const float k = std::min(e.ballAmount, 3.0f);
+		pos[n * 2] = p.x;
+		pos[n * 2 + 1] = p.y;
+		rad[n] = cometRadius(e);
+		col[n * 4] = c.r * k;
+		col[n * 4 + 1] = c.g * k;
+		col[n * 4 + 2] = c.b * k;
+		col[n * 4 + 3] = k;
+		++n;
+	}
+	if (n == 0) return false;
+	// dye.write() no se usa entre un paso y el siguiente: sirve de hoja para dibujar encima sin tocar la tinta.
+	pass(shBall, dye.write(), [&](ofShader& s) {
+		s.setUniformTexture("uT", dye.read().getTexture(), 0);
+		s.setUniform2f("texel", 1.0f / dyeW, 1.0f / dyeH);
+		s.setUniform1f("aspect", aspect);
+		s.setUniform1i("count", n);
+		s.setUniform2fv("pos", pos, n);
+		s.setUniform1fv("rad", rad, n);
+		s.setUniform4fv("col", col, n);
+	});
+	return true;
+}
+
 void FluidSim::show(ofFbo& target, const FluidParams& p, float glowAmount, const glm::vec4& view) {
 	const auto& pal = fluidPalettes()[std::clamp(p.palette, 0, int(fluidPalettes().size()) - 1)];
 	ofFbo& glowTex = glowLevels.empty() ? look : glowLevels.front();
+	ofFbo& ink = shownDye ? *shownDye : dye.read();
 	pass(shShow, target, [&](ofShader& s) {
-		s.setUniformTexture("uD", dye.read().getTexture(), 0);
+		s.setUniformTexture("uD", ink.getTexture(), 0);
 		s.setUniformTexture("uGlow", glowTex.getTexture(), 1);
 		s.setUniform2f("texel", 1.0f / dyeW, 1.0f / dyeH);
 		s.setUniform2f("dTexel", 1.0f / dyeW, 1.0f / dyeH);

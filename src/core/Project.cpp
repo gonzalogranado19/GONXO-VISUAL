@@ -46,6 +46,8 @@ ofJson emitterToJson(const Emitter& e) {
 		{ "interval", e.interval }, { "irregularity", e.irregularity }, { "streamLength", e.streamLength },
 		{ "wanderAmount", e.wanderAmount }, { "wanderSpeed", e.wanderSpeed },
 		{ "color", colorToJson(e.color) }, { "colorMode", e.colorMode }, { "hueStep", e.hueStep },
+		{ "ballAmount", e.ballAmount }, { "drag", e.drag }, { "trailAmount", e.trailAmount }, { "trailWidth", e.trailWidth },
+		{ "trailMinSpeed", e.trailMinSpeed }, { "trailMaxSpeed", e.trailMaxSpeed }, { "color2", colorToJson(e.color2) },
 		{ "enabled", e.enabled }, { "solo", e.solo }, { "seed", e.seed },
 	};
 }
@@ -55,15 +57,23 @@ Emitter emitterFromJson(const ofJson& j, int format) {
 	e.name = j.value("name", e.name);
 	e.type = j.value("type", e.type) == Emitter::Line ? Emitter::Line : Emitter::Point;
 	// Formato 3: modo, duración, zona y modo de color. Sin ellos (formato 2) el emisor suelta gotas como antes.
-	// Formato 6: también Chorro continuo (2) y Disparo único (3).
-	e.mode = std::clamp(j.value("mode", e.mode), 0, 3);
+	// Formato 6: también Chorro continuo (2) y Disparo único (3). Formato 8: Cometa (4).
+	e.mode = std::clamp(j.value("mode", e.mode), 0, 4);
 	e.shotLength = j.value("shotLength", e.shotLength);
 	// Formato 4: número de disparos y cuándo empieza. Sin ellos, sin fin y desde el principio, como antes.
 	e.shotCount = std::max(j.value("shotCount", e.shotCount), 0);
 	e.shotStart = std::max(j.value("shotStart", e.shotStart), 0.0f);
 	e.scatter = j.value("scatter", e.scatter);
-	e.colorMode = std::clamp(j.value("colorMode", e.colorMode), 0, 2);
+	e.colorMode = std::clamp(j.value("colorMode", e.colorMode), 0, 3); // 3 (Según velocidad): formato 8
 	e.hueStep = j.value("hueStep", e.hueStep);
+	// Formato 8: ajustes de la Cometa. Sin ellos, los de siempre (los demás tipos no los usan).
+	e.ballAmount = std::clamp(j.value("ballAmount", e.ballAmount), 0.0f, 3.0f);
+	e.drag = std::clamp(j.value("drag", e.drag), 0.0f, 1.0f);
+	e.trailAmount = std::clamp(j.value("trailAmount", e.trailAmount), 0.0f, 3.0f);
+	e.trailWidth = std::clamp(j.value("trailWidth", e.trailWidth), 0.05f, 2.0f);
+	e.trailMinSpeed = std::clamp(j.value("trailMinSpeed", e.trailMinSpeed), 0.0f, 2.0f);
+	e.trailMaxSpeed = std::clamp(j.value("trailMaxSpeed", e.trailMaxSpeed), 0.05f, 5.0f);
+	e.color2 = colorFromJson(j.value("color2", ofJson()), e.color2);
 	e.a = vec2FromJson(j.value("a", ofJson()), e.a);
 	e.b = vec2FromJson(j.value("b", ofJson()), e.b);
 	e.angle = j.value("angle", e.angle);

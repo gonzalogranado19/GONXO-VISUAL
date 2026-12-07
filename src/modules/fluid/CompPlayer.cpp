@@ -282,11 +282,11 @@ int Compositor::evalOp(CompPlayer& player, const CompDrive& d, int i, const glm:
 		const FluidLive* live = d.fluid(op.fluid);
 		if (!sim || !live || !sim->isReady()) return kNone;
 		if (dest) {
-			sim->render(*dest, live->params, view);
+			sim->render(*dest, live->params, view, &live->emitters);
 			return kDest;
 		}
 		const int s = acquire();
-		sim->render(*fbo(s), live->params, view);
+		sim->render(*fbo(s), live->params, view, &live->emitters);
 		return s;
 	}
 	const int a = evalOp(player, d, op.a, view, nullptr);

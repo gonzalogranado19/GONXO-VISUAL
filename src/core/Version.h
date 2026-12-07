@@ -19,5 +19,8 @@ constexpr const char* kVersion = "0.1.0";
 //     keyframes, y "general" con las capas. Un proyecto antiguo pasa a «Composición 1» y una general con una capa
 //     de ella; el Color principal pasa a los emisores y el Fondo al nodo Salida, para que se vea igual).
 //     Las composiciones sueltas (.gonxocomp) llevan "kind": "composition" y "composition".
-constexpr int kProjectFormat = 7;
+// 8 = Cometa (emisor "mode" 4 con "ballAmount", "drag", "trailAmount", "trailWidth", "trailMinSpeed",
+//     "trailMaxSpeed" y "color2"; "colorMode" 3 = Según velocidad). Sin esos campos, los valores por defecto: los
+//     proyectos anteriores se abren igual, sin convertir nada.
+constexpr int kProjectFormat = 8;
 }

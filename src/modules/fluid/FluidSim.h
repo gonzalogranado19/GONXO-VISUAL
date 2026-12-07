@@ -20,13 +20,14 @@ constexpr float kPushReference = 600.0f; // empuje que se dibuja como una flecha
 // Posiciones de 0 a 1 dentro del visor: x hacia la derecha, y hacia arriba (como en Blender).
 struct Emitter {
 	enum Type { Point = 0, Line = 1 };   // Forma
-	// Tipo (formato 6). Los números se guardan en el proyecto: no cambiarlos.
-	enum Mode { Drops = 0, Shots = 1, Stream = 2, Single = 3 };
-	enum ColorMode { FixedColor = 0, RandomColor = 1, WheelColor = 2 };
+	// Tipo (formato 6; Cometa, formato 8). Los números se guardan en el proyecto: no cambiarlos.
+	enum Mode { Drops = 0, Shots = 1, Stream = 2, Single = 3, Comet = 4 };
+	// SpeedColor (formato 8): solo en la Cometa; en los demás tipos es como Fijo.
+	enum ColorMode { FixedColor = 0, RandomColor = 1, WheelColor = 2, SpeedColor = 3 };
 
 	std::string name = "Emisor 1";
 	int type = Point;
-	int mode = Drops;                // Gotas, Disparos, Chorro continuo o Disparo único
+	int mode = Drops;                // Gotas, Disparos, Chorro continuo, Disparo único o Cometa
 	glm::vec2 a { 0.5f, 0.9f };      // posición (Punto) o inicio (Línea)
 	glm::vec2 b { 0.7f, 0.9f };      // final, solo para Línea
 	float angle = 270.0f;            // dirección de salida en grados (0 = derecha, 90 = arriba, 270 = abajo)
@@ -45,8 +46,18 @@ struct Emitter {
 	float wanderAmount = 0.0f;       // recorrido: 0 = quieto, 1 = mucho
 	float wanderSpeed = 0.45f;       // velocidad del recorrido
 	ofFloatColor color = ofFloatColor(1.0f, 0.75f, 0.2f); // color del líquido (en todos los estilos)
-	int colorMode = FixedColor;      // Fijo, Al azar (tono nuevo cada vez) o Rueda (el tono avanza)
+	int colorMode = FixedColor;      // Fijo, Al azar (tono nuevo cada vez), Rueda (el tono avanza) o Según velocidad
 	float hueStep = 137.5f;          // grados que avanza el tono en modo Rueda
+	// Cometa (formato 8): una bola que se mueve (keyframes, nodos o Recorrido) y deja una estela según lo rápido
+	// que va. Las velocidades van en altos de imagen por segundo. Tamaño de la bola: dropSize.
+	float ballAmount = 1.0f;         // intensidad de la bola (0 = no se ve: solo la estela)
+	float drag = 0.2f;               // arrastre: cuánto se lleva la bola el líquido que toca (0 = lo atraviesa;
+	                                 // mucho arrastre hace que el líquido se lleve la estela detrás de la bola)
+	float trailAmount = 0.8f;        // tinta que deja la estela
+	float trailWidth = 0.6f;         // ancho de la estela (1 = como la bola)
+	float trailMinSpeed = 0.05f;     // más despacio no deja estela
+	float trailMaxSpeed = 0.8f;      // a esta velocidad, la estela con toda su fuerza (y el color rápido)
+	ofFloatColor color2 = ofFloatColor(1.0f, 1.0f, 1.0f); // Según velocidad: el color a la velocidad máxima
 	bool enabled = true;
 	bool solo = false;
 	uint32_t seed = 1;               // aleatorio propio: único en el proyecto
@@ -65,7 +76,13 @@ Emitter makeShotEmitter(glm::vec2 pos, float aspect, uint32_t seed);
 // Emisor nuevo de un tipo (Emitter::Mode) y una forma (Emitter::Type), con valores pensados para ese tipo.
 // angle: dirección para Gotas y Chorro continuo (la de la gravedad).
 Emitter makeEmitterOfMode(int mode, int type, glm::vec2 pos, float angle, float aspect, uint32_t seed);
-// Tipos en el orden de la interfaz (Gotas, Chorro continuo, Disparos, Disparo único) y sus nombres.
+// Cambia el tipo de un emisor. La Cometa siempre es un punto: una línea pasa a su centro.
+void setEmitterMode(Emitter& e, int mode);
+// Cometa: dónde está la bola en el segundo t de la simulación (su posición más el Recorrido, que la lleva y la trae
+// en la Dirección) y su radio en altos de imagen. aspect = ancho / alto de la salida.
+glm::vec2 cometPosition(const Emitter& e, float t, float aspect);
+float cometRadius(const Emitter& e);
+// Tipos en el orden de la interfaz (Gotas, Chorro continuo, Disparos, Disparo único, Cometa) y sus nombres.
 const std::vector<int>& emitterModeOrder();
 const char* emitterModeLabel(int mode);
 // Nombre de los emisores nuevos de ese tipo («Chorro» -> «Chorro 1», «Chorro 2»...).
@@ -155,7 +172,10 @@ public:
 	// view: parte de la imagen que se dibuja en target (x, y, ancho, alto; 0..1 con y hacia arriba).
 	// Por defecto, la imagen entera. El visor ampliado dibuja solo lo que se ve.
 	// Sale con transparencia (color premultiplicado): fuera del líquido no hay nada; la sombra es negro a medias.
-	void render(ofFbo& target, const FluidParams& p, const glm::vec4& view = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
+	// emitters: los de este Fluido ahora mismo; la bola de cada Cometa se dibuja encima de la tinta, donde está el
+	// emisor en este instante (aunque esté en pausa y se arrastre en el visor).
+	void render(ofFbo& target, const FluidParams& p, const glm::vec4& view = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f),
+		const std::vector<Emitter>* emitters = nullptr);
 
 	bool isReady() const { return ready; }
 	glm::ivec2 simSize() const { return { simW, simH }; }
@@ -183,7 +203,11 @@ private:
 		ofFloatColor shotColor;
 		bool streaming = false;       // Chorro continuo: está soltando líquido
 		float streamStart = 0.0f;     // segundo en el que empezó el chorro
-		float streamHue = 0.0f;       // tono del chorro en el modo de color Al azar
+		float streamHue = 0.0f;       // tono del chorro en el modo de color Al azar (y de la Cometa)
+		// Cometa: dónde estaba la bola en el paso anterior (cometStep) y su velocidad, de 0 (mínima) a 1 (máxima).
+		glm::vec2 cometPos { 0.0f };
+		uint64_t cometStep = ~uint64_t(0); // aún en ningún paso
+		float cometSpeed = 0.0f;
 		float rnd() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng); }
 	};
 
@@ -195,9 +219,16 @@ private:
 	void splat(float x, float y, float vx, float vy, const ofFloatColor& col, float amount, float radius, bool replaceVel = false);
 	// Igual, pero a lo largo del segmento a-b (con a = b es un splat normal).
 	void splatSegment(glm::vec2 a, glm::vec2 b, glm::vec2 vel, const ofFloatColor& col, float amount, float radius, bool replaceVel);
+	// Una mancha en un campo (velocidad o tinta) a lo largo de a-b: suma value (replace 0) o lleva el campo hacia
+	// value (replace 1). strength multiplica la mancha (1 = la de siempre).
+	void splatField(Pair& field, glm::vec2 a, glm::vec2 b, const glm::vec4& value, float radius, float replace, float strength);
 	void emit(float dt, const std::vector<Emitter>& emitters);
 	void emitShots(const Emitter& e, EmitterState& st, float dt);
 	void emitStream(const Emitter& e, EmitterState& st, float dt);
+	void emitComet(const Emitter& e, EmitterState& st, float dt);
+	ofFloatColor cometColor(const Emitter& e, const EmitterState* st) const;
+	// Las bolas de las Cometas encima de la tinta, en dye.write(). false si no hay ninguna.
+	bool drawBalls(const std::vector<Emitter>& emitters);
 	glm::vec2 spawnPos(const Emitter& e, EmitterState& st);
 	ofFloatColor pickColor(const Emitter& e, EmitterState& st);
 	void spawnDrop(const Emitter& e, EmitterState& st);
@@ -207,8 +238,9 @@ private:
 	float buildGlow(const FluidParams& p); // devuelve el factor que normaliza el resplandor
 
 	ofShader shSplat, shAdvect, shDiv, shCurl, shVort, shForce, shPressure, shGrad, shScale, shEdge, shShow;
-	ofShader shGlowPre, shGlowDown, shGlowUp;
+	ofShader shGlowPre, shGlowDown, shGlowUp, shBall;
 	Pair vel, dye, pres;
+	ofFbo* shownDye = nullptr;    // la tinta que se dibuja: dye.read() o, con bolas de Cometa, dye.write()
 	ofFbo divergence, curlTex;
 	ofFbo look;                   // la imagen a resolución de tinta, de donde sale el resplandor
 	std::vector<ofFbo> glowLevels; // mitad, cuarto, octavo... de la tinta
@@ -221,6 +253,7 @@ private:
 	uint32_t baseSeed = 1;
 	std::map<uint32_t, EmitterState> states; // por Emitter::seed
 	float simTime = 0;
+	uint64_t stepCount = 0;                  // pasos desde el principio (la Cometa sabe si estuvo en el anterior)
 };
 
 }
