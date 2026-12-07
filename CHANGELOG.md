@@ -5,6 +5,10 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 
 ## [Sin publicar]
 
+## [0.9.0] - 2026-12-07
+
+Salida equirectangular para pantallas esféricas, vídeos 360° y cúpulas, con vista de la esfera en 3D en el visor.
+
 ### Añadido
 - **Salida equirectangular** (formato de proyecto 9): en el panel Nodos, el menú Añadir tiene la sección
   «Opciones de salida» con «Salida» y «Salida equirectangular». Elegir una sustituye a la otra con sus cables

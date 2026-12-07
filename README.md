@@ -4,8 +4,9 @@ Programa propio para crear contenido visual generativo en Windows: pantallas LED
 ambilight y piezas reactivas al sonido. Se construye con nodos al estilo Blender y se anima con una
 línea de tiempo al estilo After Effects. Toma las ideas de Oceanode (Playmodes) pero es una base propia.
 
-**Versión actual: 0.8.0** · fluido líquido con emisores (gotas, chorros, disparos y cometa), editor de nodos,
-línea de tiempo con keyframes, composiciones con capas y exportación PNG a cualquier resolución.
+**Versión actual: 0.9.0** · fluido líquido con emisores (gotas, chorros, disparos y cometa), editor de nodos,
+línea de tiempo con keyframes, composiciones con capas, salida equirectangular para esferas, vídeos 360° y
+cúpulas (con vista 3D), y exportación PNG a cualquier resolución.
 La especificación completa está en [docs/especificacion.md](docs/especificacion.md).
 
 ## Descargar el programa (sin compilar)

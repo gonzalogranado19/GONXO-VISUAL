@@ -64,6 +64,7 @@ Fase 1 Base y fluidos (render 6K) → Fase 2 Luz y sonido (ambilight, nodo Audio
 Estado: **0.1.0** = ventana, visor, fluido, exportación PNG, proyectos (compila en el PC de Gonzalo).
 **0.8.0** (2026-12-07) = todo lo de abajo hasta la Cometa, unido a `main` (las ramas `feature/...` se encadenan
 una sobre otra; las nuevas salen de `main`).
+**0.9.0** (2026-12-07) = la Salida equirectangular, unida a `main`.
 v0.2 – emisores en el visor (`docs/plan-v0.2.md`): hecha en la rama `feature/emisores`.
 v0.3 – tinta y disparos (`docs/plan-v0.3.md`): hecha en la rama `feature/tinta-disparos`.
 v0.4 – editor de nodos (`docs/plan-v0.4.md`): hecha en la rama `feature/editor-nodos` (formato 4). Panel Nodos como
@@ -93,7 +94,7 @@ la tinta (`drawBalls`, recibe los emisores en `render`). Ajustes en secciones Bo
 `NodeHost::section`); color «Según velocidad» (`SpeedColor`, `color2`). Trayectoria del emisor seleccionado en el
 visor: `ofApp::drawMotionPath` (caché hasta que cambia `editCount`). Pendiente: recorrido dibujado con Progreso y
 rebotes.
-Salida equirectangular (rama `feature/salida-equirectangular`, sale de `main`, formato 9): categoría de nodos
+v0.9 – Salida equirectangular (rama `feature/salida-equirectangular`, sale de `main`, formato 9): categoría de nodos
 «Opciones de salida» con "output" y "outputEquirect" (una por composición; `findOutput`, `switchOutput` en
 FluidNodes). Ajustes `Composition::sphere` (`SphereSettings`, matemáticas en `src/core/Sphere.*`: Envolver 360°,
 Plano en la esfera, Domo; rutas de animación "sphere.<clave>"). Pases de GPU en `src/modules/sphere/SphereRender.*`
