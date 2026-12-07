@@ -149,6 +149,8 @@ public:
 	virtual bool setValue(Node&, const SocketDef&, const NodeValue&) { return false; }
 	virtual std::string title(const Node&, const NodeType& t) const { return t.label; }
 	virtual std::string label(const Node&, const SocketDef& s) const { return s.label; }
+	// Sección (grupo plegable) en la que se ve una entrada: la de siempre, o otra según el nodo.
+	virtual std::string section(const Node&, const SocketDef& s) const { return s.section; }
 	virtual bool inputVisible(const Node&, const SocketDef&) const { return true; }
 	// true si el valor de esa opción vive fuera del nodo (el Tipo de un Emisor vive en el emisor).
 	virtual bool getOption(const Node&, const OptionDef&, int& out) const { return false; }

@@ -34,6 +34,7 @@ private:
 	// Interfaz
 	void drawMenuBar();
 	void drawViewer();
+	void drawMotionPath(const gv::Composition& c, const ImVec2& imageMin, const ImVec2& size);
 	void drawProperties();
 	void drawCompProperties(gv::Composition& c, bool& changed);   // composición de nodos abierta
 	void drawGeneralProperties(bool& changed);                     // composición general abierta
@@ -157,6 +158,17 @@ private:
 	ofFbo preview;
 	glm::ivec2 viewerSize { 0, 0 };
 	bool showOverlays = true;
+	// Trayectoria del emisor seleccionado en el visor (drawMotionPath): un punto por fotograma (o cada step).
+	struct MotionPath {
+		uint32_t comp = 0, seed = 0;
+		uint64_t edits = 0;        // editCount con el que se empezó a calcular
+		int first = 0, last = -1, step = 1, next = 0;
+		float aspect = 0.0f;
+		std::vector<glm::vec2> points;   // la última calculada entera
+		std::vector<glm::vec2> building; // la que se está calculando
+	};
+	MotionPath motionPath;
+	uint64_t editCount = 0;     // sube con cada cambio del proyecto (para saber si hay que recalcular)
 
 	// Tiempo
 	int frame = 0;              // fotograma actual (cabezal) de lo abierto

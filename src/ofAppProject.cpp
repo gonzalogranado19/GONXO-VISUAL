@@ -22,6 +22,7 @@ void ofApp::setStatus(const std::string& text, bool isError) {
 
 void ofApp::markChanged() {
 	pendingEdit = true;
+	++editCount;
 	if (!dirty) {
 		dirty = true;
 		updateTitle();
@@ -84,6 +85,7 @@ void ofApp::afterProjectChange(const std::string& path) {
 	timelineEditor.reset();
 	projectPath = path;
 	dirty = false;
+	++editCount;
 	pendingW = project.outputWidth;
 	pendingH = project.outputHeight;
 	frame = 0;
@@ -252,6 +254,7 @@ void ofApp::restoreState(const gv::ProjectData& state) {
 	project = state;
 	undoBase = state;
 	pendingEdit = false;
+	++editCount;
 	if (openComp != 0 && !project.comp(openComp)) {
 		openComp = 0;
 		frame = compFrames.count(0) ? compFrames[0] : 0;

@@ -171,8 +171,9 @@ void NodeEditor::buildLayouts(const NodeGraph& g, const NodeRegistry& reg, NodeH
 				const bool linked = !s.field && g.hasLinkInto(n.id, s.key);
 				const bool visible = linked || (host.inputVisible(n, s) && (!t->inputVisible || t->inputVisible(n, s)));
 				if (!visible) continue;
-				if (s.section != section) {
-					section = s.section;
+				const std::string own = host.section(n, s);
+				if (own != section) {
+					section = own;
 					if (!section.empty()) L.rows.push_back({ Row::Section, i, section, false });
 				}
 				// Sección plegada: solo se ven las entradas con cable.

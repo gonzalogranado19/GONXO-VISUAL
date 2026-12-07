@@ -39,6 +39,8 @@ const std::vector<EmitterParamDef>& emitterParamDefs();
 // Caudal...). label: "" = el nombre de siempre. shortForm: versión corta, para los nodos.
 std::string emitterParamLabel(const Emitter& e, const std::string& key, bool shortForm);
 bool emitterParamUsed(const Emitter& e, const std::string& key);
+// Sección del nodo en la que va un parámetro para ese tipo (section: la de siempre).
+std::string emitterParamSection(const Emitter& e, const std::string& key, const std::string& section);
 
 // Lo que llega a la Salida: un árbol de imágenes (Fluidos juntados con Mezclar imágenes).
 struct ImageOp {
@@ -136,6 +138,7 @@ public:
 	bool setValue(Node& n, const SocketDef& s, const NodeValue& v) override;
 	std::string title(const Node& n, const NodeType& t) const override;
 	std::string label(const Node& n, const SocketDef& s) const override;
+	std::string section(const Node& n, const SocketDef& s) const override;
 	bool inputVisible(const Node& n, const SocketDef& s) const override;
 	bool getOption(const Node& n, const OptionDef& o, int& out) const override;
 	bool setOption(Node& n, const OptionDef& o, int v) override;

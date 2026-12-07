@@ -213,6 +213,22 @@ const std::vector<EmitterParamDef>& emitterParamDefs() {
 			[](Emitter& e) { return &e.dropSize; });
 		num(param("sizeVariation", "Variación", "Chorro", 0.0f, 1.0f, "%.2f", "0 = todas iguales; 1 = unas mucho más grandes que otras."),
 			[](Emitter& e) { return &e.sizeVariation; });
+		// Cometa: la bola (su Tamaño es dropSize, que en la Cometa va en esta sección) y su estela.
+		num(param("ballAmount", "Intensidad", "Bola", 0.0f, 3.0f, "%.2f", "Lo que brilla la bola. 0 = no se ve la bola, solo su estela."),
+			[](Emitter& e) { return &e.ballAmount; });
+		num(param("drag", "Arrastre", "Bola", 0.0f, 1.0f, "%.2f",
+				"Cuánto se lleva la bola el líquido que toca: hace remolinos detrás de ella. 0 = lo atraviesa sin moverlo."),
+			[](Emitter& e) { return &e.drag; });
+		num(param("trailAmount", "Estela", "Estela", 0.0f, 3.0f, "%.2f", "Cuánta tinta deja la bola al moverse. Cuanto más rápido va, más."),
+			[](Emitter& e) { return &e.trailAmount; });
+		num(param("trailWidth", "Ancho", "Estela", 0.05f, 2.0f, "%.2f", "Ancho de la estela (1 = como la bola). Al ir más rápido se ensancha hasta este ancho."),
+			[](Emitter& e) { return &e.trailWidth; });
+		num(param("trailMinSpeed", "Vel. mínima", "Estela", 0.0f, 2.0f, "%.2f",
+				"Más despacio que esto, la bola no deja estela. En altos de imagen por segundo: 1 = cruza la imagen de arriba abajo en un segundo."),
+			[](Emitter& e) { return &e.trailMinSpeed; });
+		num(param("trailMaxSpeed", "Vel. máxima", "Estela", 0.05f, 5.0f, "%.2f",
+				"A esta velocidad (o más) la estela sale con toda su fuerza y el color llega al Color rápido."),
+			[](Emitter& e) { return &e.trailMaxSpeed; });
 		// Tiempo (en segundos de la línea de tiempo).
 		num(param("shotStart", "Empieza a los", "Tiempo", 0.0f, 120.0f, "%.1f s",
 				"Segundo en el que empieza: el primer disparo, el disparo único o el chorro. 0 = enseguida."),
@@ -231,6 +247,12 @@ const std::vector<EmitterParamDef>& emitterParamDefs() {
 		pc.socket = colorParam("color", "Color", "Color", "Color del líquido que suelta este emisor (en todos los estilos).");
 		pc.color = [](Emitter& e) { return &e.color; };
 		d.push_back(pc);
+		EmitterParamDef pc2;
+		pc2.socket = colorParam("color2", "Color rápido", "Color",
+			"Cometa con el modo de color «Según velocidad»: el color de la bola y de la estela a la Velocidad máxima "
+			"(despacio, el Color).");
+		pc2.color = [](Emitter& e) { return &e.color2; };
+		d.push_back(pc2);
 		num(param("hueStep", "Paso de color", "Color", 0.0f, 360.0f, "%.0f°", "Cuánto gira el tono en cada gota o disparo (modo de color Rueda)."),
 			[](Emitter& e) { return &e.hueStep; });
 		return d;
@@ -240,6 +262,16 @@ const std::vector<EmitterParamDef>& emitterParamDefs() {
 
 std::string emitterParamLabel(const Emitter& e, const std::string& key, bool shortForm) {
 	const int m = e.mode;
+	if (m == Emitter::Comet) {
+		if (key == "dropSize") return shortForm ? "Tamaño" : "Tamaño de la bola";
+		if (key == "angle") return shortForm ? "" : "Dirección del recorrido";
+	}
+	if (!shortForm) {
+		if (key == "ballAmount") return "Intensidad de la bola";
+		if (key == "trailWidth") return "Ancho de la estela";
+		if (key == "trailMinSpeed") return "Velocidad mínima";
+		if (key == "trailMaxSpeed") return "Velocidad máxima";
+	}
 	if (key == "rate") return m == Emitter::Stream ? "Caudal" : shortForm ? "Gotas/s" : "Gotas por segundo";
 	if (key == "dropSize") return m == Emitter::Drops ? (shortForm ? "Tamaño" : "Tamaño de gota") : "Grosor";
 	if (key == "push") return m == Emitter::Single ? "Fuerza" : "Empuje";
@@ -254,15 +286,28 @@ std::string emitterParamLabel(const Emitter& e, const std::string& key, bool sho
 
 bool emitterParamUsed(const Emitter& e, const std::string& key) {
 	const int m = e.mode;
+	const bool comet = m == Emitter::Comet;
+	if (key == "ballAmount" || key == "drag" || key == "trailAmount" || key == "trailWidth" || key == "trailMinSpeed"
+		|| key == "trailMaxSpeed") {
+		return comet;
+	}
+	if (key == "color2") return comet && e.colorMode == Emitter::SpeedColor;
+	if (key == "spread" || key == "push") return !comet;
 	if (key == "rate") return m == Emitter::Drops || m == Emitter::Stream;
 	if (key == "sizeVariation") return m == Emitter::Drops || m == Emitter::Shots;
-	if (key == "shotStart") return m != Emitter::Drops;
+	if (key == "shotStart") return m != Emitter::Drops && !comet;
 	if (key == "interval" || key == "irregularity") return m == Emitter::Shots;
 	if (key == "shotLength") return m == Emitter::Shots || m == Emitter::Single;
 	if (key == "streamLength") return m == Emitter::Stream;
-	if (key == "scatter") return m != Emitter::Stream;
+	if (key == "scatter") return m != Emitter::Stream && !comet;
 	if (key == "hueStep") return e.colorMode == Emitter::WheelColor;
 	return true;
+}
+
+std::string emitterParamSection(const Emitter& e, const std::string& key, const std::string& section) {
+	// La Cometa no tiene chorro: su Tamaño es el de la bola.
+	if (e.mode == Emitter::Comet && key == "dropSize") return "Bola";
+	return section;
 }
 
 //--------------------------------------------------------------
@@ -307,14 +352,15 @@ std::vector<NodeType> fluidNodeTypes() {
 		t.category = "Generador";
 		t.help = "Un emisor del visor. Conecta su salida a Fluido › Emisores para que suelte líquido en ese Fluido.";
 		t.width = 190.0f;
-		t.addable = false; // se añade con las entradas Gotas, Chorro continuo, Disparos y Disparo único
+		t.addable = false; // se añade con las entradas Gotas, Chorro continuo, Disparos, Disparo único y Cometa
 		// Tipo: vive en el emisor (CompNodeHost::getOption). Cambiarlo conserva todo lo demás.
 		OptionDef mode;
 		mode.key = "mode";
 		mode.label = "Tipo";
 		for (int m : emitterModeOrder()) mode.items.push_back(emitterModeLabel(m));
 		mode.help = "Gotas: gotas sueltas sin parar. Chorro continuo: sale seguido, como una manguera. "
-			"Disparos: un chorro rápido cada cierto tiempo. Disparo único: un solo golpe de líquido.";
+			"Disparos: un chorro rápido cada cierto tiempo. Disparo único: un solo golpe de líquido. "
+			"Cometa: una bola que se mueve y deja una estela según lo rápido que va.";
 		t.options.push_back(mode);
 		for (const auto& p : emitterParamDefs()) t.inputs.push_back(p.socket);
 		t.outputs = { outputSocket("emitter", "Emisor", SocketKind::Emitter) };
@@ -912,6 +958,11 @@ std::string CompNodeHost::label(const Node& n, const SocketDef& s) const {
 	return s.label;
 }
 
+std::string CompNodeHost::section(const Node& n, const SocketDef& s) const {
+	if (const Emitter* e = emitterOf(n)) return emitterParamSection(*e, s.key, s.section);
+	return s.section;
+}
+
 bool CompNodeHost::inputVisible(const Node& n, const SocketDef& s) const {
 	if (const Emitter* e = emitterOf(n)) return emitterParamUsed(*e, s.key);
 	if (const FluidParams* f = fluidOf(n)) {
@@ -947,7 +998,7 @@ bool CompNodeHost::setOption(Node& n, const OptionDef& o, int v) {
 	Emitter* e = emitterOf(n);
 	if (!e || o.key != "mode") return false;
 	const auto& order = emitterModeOrder();
-	e->mode = order[std::clamp(v, 0, int(order.size()) - 1)];
+	setEmitterMode(*e, order[std::clamp(v, 0, int(order.size()) - 1)]);
 	return true;
 }
 

@@ -960,6 +960,8 @@ void ofApp::drawViewer() {
 	}
 
 	if (comp) {
+		// Trayectoria del emisor seleccionado (debajo de los gizmos).
+		if (showOverlays) drawMotionPath(*comp, imageMin, size);
 		// Emisores: gizmos, clics y atajos (Mayús+A, G, Mayús+D, X, H, Alt+H) con el ratón sobre el visor.
 		if (emitters.viewer(comp->emitters, imageMin, size, hovered && !viewPanning, showOverlays)) markChanged();
 		// I: keyframe de posición del emisor seleccionado (Alt+I lo quita), como I en el visor de Blender.
@@ -1007,6 +1009,97 @@ void ofApp::drawViewer() {
 		dl->AddText(ImVec2(content.x + 10, content.y + 8 + ImGui::GetFontSize()), IM_COL32(255, 190, 80, 255), buf);
 	}
 	ImGui::End();
+}
+
+// Trayectoria del emisor seleccionado, como el trazado de movimiento de After Effects: una línea con un punto por
+// fotograma del área de trabajo (puntos más separados = va más rápido) y un cuadrado en cada keyframe de posición.
+// Solo si se mueve: keyframes o nodos en su posición, o el Recorrido de una Cometa. Se calcula poco a poco (unos
+// milisegundos por fotograma de la interfaz) y se guarda hasta que cambia algo del proyecto.
+void ofApp::drawMotionPath(const gv::Composition& c, const ImVec2& imageMin, const ImVec2& size) {
+	MotionPath& mp = motionPath;
+	const uint32_t seed = emitters.selectedSeed(c.emitters);
+	const gv::Emitter* sel = nullptr;
+	for (const auto& e : c.emitters) {
+		if (e.seed == seed) sel = &e;
+	}
+	const auto moving = [&](const char* key) {
+		return c.animation.animated(gv::emitterPath(seed, key)) || drive.emitterIsDriven(seed, key);
+	};
+	const bool comet = sel && sel->mode == gv::Emitter::Comet;
+	const bool moves = sel && sel->enabled
+		&& (moving("x") || moving("y") || (comet && (sel->wanderAmount > 0.0f || moving("wanderAmount"))));
+	if (!moves) {
+		mp = MotionPath();
+		return;
+	}
+	const gv::Timeline& t = c.timeline;
+	const int first = t.workStart, last = std::max(t.workEnd, t.workStart);
+	const int step = std::max(1, (last - first + 600) / 600); // como mucho unos 600 puntos
+	const float aspect = outputAspect();
+	if (mp.comp != c.id || mp.seed != seed || mp.first != first || mp.last != last || mp.aspect != aspect) {
+		mp = MotionPath();
+		mp.comp = c.id;
+		mp.seed = seed;
+		mp.first = first;
+		mp.last = last;
+		mp.step = step;
+		mp.aspect = aspect;
+		mp.edits = editCount;
+	} else if (mp.edits != editCount) {
+		// Algo cambió: se calcula de nuevo, enseñando la de antes mientras tanto.
+		mp.edits = editCount;
+		mp.building.clear();
+		mp.next = first;
+	}
+	if (mp.next < first) mp.next = first;
+	const bool wasBuilding = mp.next <= last;
+	const uint64_t start = ofGetElapsedTimeMicros();
+	while (mp.next <= last && ofGetElapsedTimeMicros() - start < 3000) {
+		const gv::CompDrive d = gv::compDriveAt(c, nodeTypes, mp.next);
+		glm::vec2 p = mp.building.empty() ? sel->a : mp.building.back();
+		if (const gv::Emitter* e = d.emitter(seed)) {
+			p = e->type == gv::Emitter::Line ? (e->a + e->b) * 0.5f : e->a;
+			if (e->mode == gv::Emitter::Comet) {
+				// El Recorrido va con el tiempo de la simulación (la Velocidad del Fluido al que va).
+				float speed = 1.0f;
+				const auto it = d.emitterFluids.find(seed);
+				if (it != d.emitterFluids.end() && !it->second.empty()) {
+					if (const gv::FluidLive* f = d.fluid(it->second.front())) speed = f->params.speed;
+				}
+				p = gv::cometPosition(*e, float(t.seconds(mp.next)) * speed, aspect);
+			}
+		}
+		mp.building.push_back(p);
+		mp.next += step;
+	}
+	if (wasBuilding && mp.next > last) mp.points = mp.building;
+	const std::vector<glm::vec2>& pts = mp.points.empty() ? mp.building : mp.points;
+	if (pts.size() < 2) return;
+
+	const auto screen = [&](const glm::vec2& n) { return ImVec2(imageMin.x + n.x * size.x, imageMin.y + (1.0f - n.y) * size.y); };
+	std::vector<ImVec2> s;
+	s.reserve(pts.size());
+	for (const auto& p : pts) s.push_back(screen(p));
+	ImDrawList* dl = ImGui::GetWindowDrawList();
+	dl->PushClipRect(imageMin, ImVec2(imageMin.x + size.x, imageMin.y + size.y), true);
+	dl->AddPolyline(s.data(), int(s.size()), IM_COL32(0, 0, 0, 110), ImDrawFlags_None, 3.0f);
+	dl->AddPolyline(s.data(), int(s.size()), IM_COL32(255, 160, 50, 170), ImDrawFlags_None, 1.2f);
+	for (const auto& p : s) dl->AddCircleFilled(p, 1.6f, IM_COL32(255, 255, 255, 170));
+	// Keyframes de posición: un cuadrado, como en After Effects.
+	std::set<int> keys;
+	for (const char* key : { "x", "y" }) {
+		if (const gv::Track* tr = c.animation.track(gv::emitterPath(seed, key))) {
+			for (const auto& k : tr->keys) keys.insert(k.frame);
+		}
+	}
+	for (int f : keys) {
+		if (f < first || f > last) continue;
+		const int i = std::min(int(std::lround(double(f - first) / step)), int(s.size()) - 1);
+		const ImVec2 p = s[i];
+		dl->AddRectFilled(ImVec2(p.x - 4.5f, p.y - 4.5f), ImVec2(p.x + 4.5f, p.y + 4.5f), IM_COL32(0, 0, 0, 140));
+		dl->AddRect(ImVec2(p.x - 3.5f, p.y - 3.5f), ImVec2(p.x + 3.5f, p.y + 3.5f), IM_COL32(255, 160, 50, 255), 0.0f, 0, 1.5f);
+	}
+	dl->PopClipRect();
 }
 
 //--------------------------------------------------------------

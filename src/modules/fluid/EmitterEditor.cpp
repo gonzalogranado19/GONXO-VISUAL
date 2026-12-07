@@ -176,7 +176,8 @@ EmitterEditor::Hit EmitterEditor::hitTest(const std::vector<Emitter>& list, cons
 	auto test = [&](int i) {
 		if (!list[i].enabled) return Drag::None;
 		const Emitter& e = shown(list[i]); // donde se dibuja ahora
-		if (glm::distance(m, arrowTip(e)) < 9.0f) return Drag::Arrow;
+		// La Cometa no tiene flecha: su Dirección (la del Recorrido) se cambia en Propiedades.
+		if (e.mode != Emitter::Comet && glm::distance(m, arrowTip(e)) < 9.0f) return Drag::Arrow;
 		if (e.type == Emitter::Line) {
 			const glm::vec2 pa = toScreen(e.a), pb = toScreen(e.b);
 			if (glm::distance(m, pa) < 8.0f) return Drag::HandleA;
@@ -219,6 +220,28 @@ void EmitterEditor::drawEmitter(ImDrawList* dl, const Emitter& e, bool isSelecte
 	const glm::vec2 dir = screenDir(e.angle);
 	const glm::vec2 side(-dir.y, dir.x);
 	const float base = arrowBase(e);
+
+	if (e.mode == Emitter::Comet) {
+		// La bola (su tamaño) y, con Recorrido, la línea por la que va y viene. Sin flecha ni zona.
+		const float r = dropRadius(e);
+		dl->AddCircle(iv(c), r, kShadow, 0, th + 2.0f);
+		dl->AddCircle(iv(c), r, col, 0, th);
+		dl->AddCircle(iv(c), r * 0.6f, faint, 0, 1.0f);
+		dot(c, 2.5f, col);
+		const float w = std::clamp(e.wanderAmount, 0.0f, 1.0f) * kWanderRange * viewSize.y;
+		if (w > 1.0f) {
+			const glm::vec2 p = c - dir * w, q = c + dir * w;
+			dl->AddLine(iv(p), iv(q), faint, 1.0f);
+			dl->AddLine(iv(p - side * 4.0f), iv(p + side * 4.0f), faint, 1.0f);
+			dl->AddLine(iv(q - side * 4.0f), iv(q + side * 4.0f), faint, 1.0f);
+		}
+		if (isSelected) {
+			const glm::vec2 at = c + glm::vec2(r + 6.0f, -r - ImGui::GetFontSize());
+			dl->AddText(iv(at + glm::vec2(1.0f)), IM_COL32(0, 0, 0, 160), e.name.c_str());
+			dl->AddText(iv(at), col, e.name.c_str());
+		}
+		return;
+	}
 
 	if (e.type == Emitter::Line) {
 		const glm::vec2 pa = toScreen(e.a), pb = toScreen(e.b);
@@ -725,7 +748,7 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		if (ImGui::BeginCombo("Tipo", emitterModeLabel(e.mode))) {
 			for (int i = 0; i < int(order.size()); ++i) {
 				if (ImGui::Selectable(emitterModeLabel(order[i]), i == current) && order[i] != e.mode) {
-					e.mode = order[i];
+					setEmitterMode(e, order[i]);
 					changed = true;
 				}
 			}
@@ -735,28 +758,33 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 			"Chorro continuo: sale seguido, como una manguera; eliges cuándo empieza y cuánto dura.\n"
 			"Disparos: un chorro rápido cada cierto tiempo (Separación), que avanza como un cometa.\n"
 			"Disparo único: un solo golpe de líquido, en su Momento, con su Fuerza y su Duración.\n"
+			"Cometa: una bola que se mueve (keyframes de posición, un oscilador o Recorrido) y deja una estela "
+			"según lo rápido que va.\n"
 			"Cambiar el tipo conserva la posición, el color, los keyframes y los cables.");
 	}
 	if (fluidPicker) changed |= fluidPicker(e);
 
-	int type = e.type;
-	const char* types[] = { "Punto", "Línea" };
-	if (ImGui::Combo("Forma", &type, types, 2) && type != e.type) {
-		if (type == Emitter::Line) {
-			const Emitter line = makeEmitter(Emitter::Line, e.a, e.angle, aspect, e.seed);
-			e.a = line.a;
-			e.b = line.b;
-		} else {
-			e.a = (e.a + e.b) * 0.5f;
-			e.b = e.a;
-		}
-		e.type = type;
-		changed = true;
-	}
-	help("Punto: el líquido sale de un sitio.\nLínea: sale repartido a lo largo de un segmento "
-		"(el chorro continuo, por toda la línea a la vez, como una cortina).");
 	const int mode = e.mode;
 	const bool drops = mode == Emitter::Drops;
+	const bool comet = mode == Emitter::Comet;
+	if (!comet) {
+		int type = e.type;
+		const char* types[] = { "Punto", "Línea" };
+		if (ImGui::Combo("Forma", &type, types, 2) && type != e.type) {
+			if (type == Emitter::Line) {
+				const Emitter line = makeEmitter(Emitter::Line, e.a, e.angle, aspect, e.seed);
+				e.a = line.a;
+				e.b = line.b;
+			} else {
+				e.a = (e.a + e.b) * 0.5f;
+				e.b = e.a;
+			}
+			e.type = type;
+			changed = true;
+		}
+		help("Punto: el líquido sale de un sitio.\nLínea: sale repartido a lo largo de un segmento "
+			"(el chorro continuo, por toda la línea a la vez, como una cortina).");
+	}
 
 	// Lo que mueve un nodo se ve en morado con el valor de este momento (now) y no se edita a mano.
 	const Emitter& now = shown(e);
@@ -827,12 +855,21 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 			changed = true;
 		}
 		animEnd();
-		help("X, Y dentro de la imagen. 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor (o G).\n"
-			"Con el ratón en el visor, I pone un keyframe de posición al emisor seleccionado.");
+		help(comet
+			? "X, Y de la bola dentro de la imagen. 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha.\n"
+			  "Para que se mueva: con el ratón en el visor, I pone un keyframe de posición; cambia de fotograma, mueve la "
+			  "bola (G o arrastrando) y pulsa I otra vez. F9 en la línea de tiempo suaviza la llegada y la salida: "
+			  "frena la bola y la estela se afina. También sirve un Oscilador en Posición X / Y, o el Recorrido.\n"
+			  "La línea de puntos del visor es su trayectoria: un punto por fotograma (más separados = más rápido)."
+			: "X, Y dentro de la imagen. 0,0 = abajo a la izquierda; 1,1 = arriba a la derecha. También se arrastra en el visor (o G).\n"
+			  "Con el ratón en el visor, I pone un keyframe de posición al emisor seleccionado.");
 	}
 
-	const char* dirHelp = "Hacia dónde salen las gotas: 0° derecha, 90° arriba, 180° izquierda, 270° abajo. "
-		"En el visor, arrastra la punta de la flecha (Ctrl: pasos de 15°).";
+	const char* dirHelp = comet
+		? "Hacia dónde va y viene la bola con el Recorrido: 0° derecha, 90° arriba, 180° izquierda, 270° abajo. "
+		  "Sin Recorrido no se usa."
+		: "Hacia dónde salen las gotas: 0° derecha, 90° arriba, 180° izquierda, 270° abajo. "
+		  "En el visor, arrastra la punta de la flecha (Ctrl: pasos de 15°).";
 	animBegin(emitterPath(e.seed, "angle"), ImGui::GetFrameHeight() * 1.9f);
 	if (driven(e, "angle")) {
 		float a = now.angle;
@@ -849,16 +886,42 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		text = emitterParamLabel(e, key, false);
 		return text.c_str();
 	};
-	changed |= slider("spread", now.spread, "Apertura", &e.spread, 0.0f, 360.0f, "%.0f°", keep);
-	help(mode == Emitter::Stream
-		? "Cuánto se mueve la boca del chorro de lado a lado, como una manguera que se agita. 0° = recto."
-		: "Ancho del chorro. 0° = todas en la misma dirección; 360° = en cualquier dirección.");
-	changed |= slider("push", now.push, label("push"), &e.push, 0.0f, kPushReference, "%.0f", ImGuiSliderFlags_None);
-	help(mode == Emitter::Single ? "Fuerza del disparo: lo rápido y lejos que sale. Es la longitud de la flecha en el visor."
-		: drops ? "Fuerza con la que salen las gotas. Es la longitud de la flecha en el visor."
-		        : "Velocidad con la que sale el líquido. Es la longitud de la flecha en el visor.");
+	if (comet) {
+		ImGui::SeparatorText("Bola");
+		changed |= slider("dropSize", now.dropSize, "Tamaño", &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
+		help("Tamaño de la bola. Es el círculo que se ve en el visor.");
+		changed |= slider("ballAmount", now.ballAmount, "Intensidad", &e.ballAmount, 0.0f, 3.0f, "%.2f", keep);
+		help("Lo que brilla la bola. 0 = la bola no se ve: solo su estela.");
+		changed |= slider("drag", now.drag, "Arrastre", &e.drag, 0.0f, 1.0f, "%.2f", keep);
+		help("Cuánto se lleva la bola el líquido que toca: al pasar deja remolinos detrás. "
+			"0 = lo atraviesa sin moverlo; 1 = lo arrastra entero. Quieta, frena el líquido como un objeto.");
+		ImGui::SeparatorText("Estela");
+		changed |= slider("trailAmount", now.trailAmount, "Estela", &e.trailAmount, 0.0f, 3.0f, "%.2f", keep);
+		help("Cuánta tinta deja la bola al moverse. Cuanto más rápido va, más estela (y más ancha). 0 = sin estela.");
+		changed |= slider("trailWidth", now.trailWidth, "Ancho", &e.trailWidth, 0.05f, 2.0f, "%.2f", keep);
+		help("Ancho de la estela: 1 = tan ancha como la bola. A poca velocidad sale la mitad de ancha.");
+		changed |= slider("trailMinSpeed", now.trailMinSpeed, "Velocidad mínima", &e.trailMinSpeed, 0.0f, 2.0f, "%.2f", keep);
+		help("Más despacio que esto, la bola no deja estela.\n"
+			"Velocidades en altos de imagen por segundo: 1 = cruza la imagen de arriba abajo en un segundo.");
+		changed |= slider("trailMaxSpeed", now.trailMaxSpeed, "Velocidad máxima", &e.trailMaxSpeed, 0.05f, 5.0f, "%.2f",
+			ImGuiSliderFlags_Logarithmic | keep);
+		help("A esta velocidad (o más), la estela sale con toda su fuerza y su ancho, y con «Según velocidad» el color "
+			"llega al Color rápido. Entre la mínima y la máxima, va creciendo.");
+	}
+	if (!comet) {
+		changed |= slider("spread", now.spread, "Apertura", &e.spread, 0.0f, 360.0f, "%.0f°", keep);
+		help(mode == Emitter::Stream
+			? "Cuánto se mueve la boca del chorro de lado a lado, como una manguera que se agita. 0° = recto."
+			: "Ancho del chorro. 0° = todas en la misma dirección; 360° = en cualquier dirección.");
+		changed |= slider("push", now.push, label("push"), &e.push, 0.0f, kPushReference, "%.0f", ImGuiSliderFlags_None);
+		help(mode == Emitter::Single ? "Fuerza del disparo: lo rápido y lejos que sale. Es la longitud de la flecha en el visor."
+			: drops ? "Fuerza con la que salen las gotas. Es la longitud de la flecha en el visor."
+			        : "Velocidad con la que sale el líquido. Es la longitud de la flecha en el visor.");
+	}
 
-	if (mode == Emitter::Stream) {
+	if (comet) {
+		// Bola y Estela, arriba.
+	} else if (mode == Emitter::Stream) {
 		changed |= slider("rate", now.rate, label("rate"), &e.rate, 0.1f, 30.0f, "%.2f", ImGuiSliderFlags_Logarithmic | keep);
 		help("Cuánto líquido sale cada segundo. 1 = normal; más alto = un chorro más cargado y brillante.");
 		changed |= slider("dropSize", now.dropSize, label("dropSize"), &e.dropSize, 0.3f, 12.0f, "%.2f", keep);
@@ -910,7 +973,10 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 			"(con el emisor en el centro). Es el óvalo fino del visor.");
 	}
 	changed |= slider("wanderAmount", now.wanderAmount, "Recorrido", &e.wanderAmount, 0.0f, 1.0f, "%.2f", keep);
-	help(e.type == Emitter::Line
+	help(comet ? "La bola va y viene sola en la Dirección (la línea fina del visor), sin keyframes. Va más rápido por el "
+	             "centro que en los extremos, así que la estela sale en el centro. 0 = quieta (se mueve solo con keyframes "
+	             "o nodos)."
+		: e.type == Emitter::Line
 		? (mode == Emitter::Stream
 			? "0 = el chorro sale por toda la línea. Más alto = la boca se estrecha y va y viene de punta a punta."
 			: "0 = gotas por toda la línea. Más alto = salen de un punto que va y viene de punta a punta.")
@@ -928,21 +994,44 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		changed |= colorEdit("Color", e.color);
 	}
 	animEnd();
-	help("Color del líquido que suelta este emisor, en todos los estilos: el estilo del Fluido solo cambia la textura "
-		"(metal, miel, tinta...), nunca el color.\n"
-		"Con «Al azar» o «Rueda» cambia el tono, pero se mantienen la saturación y el brillo de este color.");
-	const char* colorModes[] = { "Fijo", "Al azar", "Rueda" };
-	changed |= ImGui::Combo("Modo de color", &e.colorMode, colorModes, 3);
-	help(mode == Emitter::Stream
+	help(comet ? "Color de la bola y de su estela, en todos los estilos: el estilo del Fluido solo cambia la textura."
+		: "Color del líquido que suelta este emisor, en todos los estilos: el estilo del Fluido solo cambia la textura "
+		  "(metal, miel, tinta...), nunca el color.\n"
+		  "Con «Al azar» o «Rueda» cambia el tono, pero se mantienen la saturación y el brillo de este color.");
+	// «Según velocidad» solo tiene sentido en la Cometa; en los demás tipos se ve (y funciona) como Fijo.
+	const char* colorModes[] = { "Fijo", "Al azar", "Rueda", "Según velocidad" };
+	int colorMode = !comet && e.colorMode == Emitter::SpeedColor ? int(Emitter::FixedColor) : e.colorMode;
+	if (ImGui::Combo("Modo de color", &colorMode, colorModes, comet ? 4 : 3) && colorMode != e.colorMode) {
+		e.colorMode = colorMode;
+		changed = true;
+	}
+	help(comet
+		? "Fijo: siempre este color.\nAl azar: un tono al azar (el mismo toda la animación).\n"
+		  "Rueda: el tono va girando (Paso de color = grados por segundo).\n"
+		  "Según velocidad: despacio, este color; a la Velocidad máxima, el Color rápido."
+		: mode == Emitter::Stream
 		? "Fijo: siempre este color.\nAl azar: un tono al azar cada vez que empieza el chorro.\n"
 		  "Rueda: el tono va girando mientras sale el chorro (Paso de color = grados por segundo)."
 		: "Fijo: siempre este color.\nAl azar: un tono nuevo en cada gota o disparo.\n"
 		  "Rueda: el tono avanza un paso cada vez, dando la vuelta a la rueda de color.");
 	if (e.colorMode == Emitter::WheelColor) {
 		changed |= slider("hueStep", now.hueStep, "Paso de color", &e.hueStep, 0.0f, 360.0f, "%.0f°", keep);
-		help(mode == Emitter::Stream
+		help(mode == Emitter::Stream || comet
 			? "Grados que gira el tono cada segundo. 30° = un arcoíris lento; 360° = una vuelta entera por segundo."
 			: "Cuánto gira el tono cada vez. 137° reparte bien los colores; 10° hace un degradado lento.");
+	}
+	if (emitterParamUsed(e, "color2")) {
+		animBegin(emitterPath(e.seed, "color2"));
+		if (driven(e, "color2")) {
+			ofFloatColor c = now.color2;
+			beginDriven();
+			colorEdit("Color rápido", c);
+			endDriven();
+		} else {
+			changed |= colorEdit("Color rápido", e.color2);
+		}
+		animEnd();
+		help("El color de la bola y de la estela cuando va a la Velocidad máxima (o más). Entre medias, la mezcla de los dos.");
 	}
 
 	ImGui::PopItemWidth();
