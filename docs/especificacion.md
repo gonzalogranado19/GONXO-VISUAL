@@ -105,6 +105,10 @@ Fusión. Cada capa reproduce su composición desde el fotograma 0 en su «Empiez
 puesta dos veces puede ir desfasada. Faltan editor de gráficas, expresiones, marcadores, keyframes en los nodos de control, transformar
 capas (posición, escala) y precomposiciones dentro de composiciones.
 
+**Trayectoria en el visor** (con la Cometa): el emisor seleccionado que se mueve enseña su recorrido como el
+trazado de movimiento de After Effects, un punto por fotograma del área de trabajo (más separados = más rápido) y
+un cuadrado en cada keyframe de posición. Se oculta con los Overlays.
+
 ## Render y exportación
 
 Fotograma a fotograma a la resolución final (no en tiempo real). Panel Output (resolución libre, fps, rango,
@@ -129,16 +133,26 @@ Simulación 2D en GPU a baja resolución, dibujada a la resolución final. Grave
 desvanecimiento; emisores animables; obstáculos y máscaras desde imagen o vídeo; material líquido; repetible con
 la misma semilla.
 
-Emisores de cuatro tipos, como los tipos de luz de Blender: Gotas, Chorro continuo (sale seguido durante un
+Emisores de cinco tipos, como los tipos de luz de Blender: Gotas, Chorro continuo (sale seguido durante un
 tiempo, también a lo largo de una línea), Disparos (chorros que avanzan como un cometa, cada «Separación» segundos,
-con Irregularidad) y Disparo único (en su Momento, con Fuerza y Duración). Zona de salida y color fijo, al azar o
-en rueda. **Estado en la v0.6** (`docs/plan-v0.6.md`): los cuatro tipos, con su tiempo en segundos de la línea de
+con Irregularidad), Disparo único (en su Momento, con Fuerza y Duración) y Cometa (más abajo). Zona de salida y
+color fijo, al azar o en rueda. **Estado en la v0.6** (`docs/plan-v0.6.md`): los cuatro tipos, con su tiempo en segundos de la línea de
 tiempo. Estilo «Tinta luminosa» con resplandor y paredes cerradas para acercarse al vídeo de referencia de Gonzalo
 (tinta de colores puros, un disparo de color nuevo cada segundo, el color acumulado en los bordes).
 
 **Desde la v0.7** el color lo pone siempre cada emisor: el estilo (Metal líquido, Mercurio, Miel, Iridiscente,
 Lava, Perla, Tinta luminosa) solo cambia la textura y no toca ni los colores ni el fondo. Varios Fluidos en una
 composición permiten mezclar texturas: cada emisor va al Fluido que elige.
+
+**Cometa** (quinto tipo de emisor, formato de proyecto 8): una bola que se mueve y deja una estela según su
+velocidad. Se mueve con keyframes de posición (F9 la frena y la estela se afina), con un Oscilador en Posición X / Y
+o con el Recorrido (va y viene sola en su Dirección). Quieta no deja nada; entre «Velocidad mínima» y «Velocidad
+máxima» (en alturas de imagen por segundo) la estela gana tinta y anchura. Ajustes en dos grupos: **Bola**
+(Tamaño, Intensidad, Arrastre: cuánto empuja el líquido y deja remolinos) y **Estela** (cantidad, Ancho, Velocidad
+mínima y máxima). Modo de color nuevo «Según velocidad»: del Color (despacio) al Color rápido. La bola se dibuja
+encima de la tinta con volumen, así que el estilo le da brillo; la estela es tinta normal del fluido. Determinista:
+la velocidad sale de la posición del paso anterior de la simulación, y un salto brusco (keyframe Hold) no pinta
+una raya. Pendiente: recorrido dibujado con un «Progreso» animable y física con rebotes en las paredes.
 
 ## Módulo de ambilight
 

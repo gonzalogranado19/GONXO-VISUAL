@@ -71,7 +71,7 @@ Emisores (con el ratón sobre el visor, como en Blender):
 
 | Tecla | Acción |
 | --- | --- |
-| Mayús+A | Añadir emisor donde está el ratón: Gotas, Gotas en línea, Chorro continuo, Disparos o Disparo único |
+| Mayús+A | Añadir emisor donde está el ratón: Gotas, Gotas en línea, Chorro continuo, Disparos, Disparo único o Cometa |
 | Clic / arrastrar | Seleccionar / mover. Arrastra la punta de la flecha para cambiar dirección y empuje (Ctrl: pasos de 15°) |
 | G | Mover con el ratón (clic o Intro confirma, clic derecho o Esc cancela) |
 | Mayús+D | Duplicar y mover |
@@ -99,8 +99,15 @@ resplandor late. Lo que mueve un nodo sale en morado en Propiedades.
 
 Tipos de emisor (en Propiedades › Tipo, o en su nodo; cambiarlo conserva posición, color, keyframes y cables):
 **Gotas** sueltas sin parar; **Chorro continuo**, que sale seguido desde «Empieza a los» durante «Duración»
-(0 = sin fin); **Disparos**, uno cada «Separación» segundos; y **Disparo único**, en su «Momento», con su Fuerza
-y su Duración.
+(0 = sin fin); **Disparos**, uno cada «Separación» segundos; **Disparo único**, en su «Momento», con su Fuerza
+y su Duración; y **Cometa**, una bola que se mueve y deja una estela según lo rápido que va.
+
+Cometa: muévela con keyframes de posición (I en el visor, cambia de fotograma, muévela con G y otra vez I; F9 en
+la línea de tiempo la frena y la estela se afina), con un Oscilador en Posición X / Y o con el Recorrido (va y
+viene sola en su Dirección). Despacio no deja estela; cuanto más rápido, más tinta y más ancha (Bola: Tamaño,
+Intensidad, Arrastre; Estela: cantidad, Ancho, Velocidad mínima y máxima). Con el modo de color «Según velocidad»
+pasa del Color al Color rápido. El emisor seleccionado que se mueve enseña su trayectoria en el visor, como en
+After Effects: un punto por fotograma (más separados = más rápido) y un cuadrado en cada keyframe.
 
 Composiciones, como en After Effects (panel **Proyecto**, encima de Propiedades): cada composición es una escena
 de nodos con sus Fluidos, emisores y keyframes. Doble clic la abre; **Nueva** crea otra y **Importar…** trae un

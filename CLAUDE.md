@@ -84,4 +84,11 @@ de composiciones o el proyecto entero se hace con `later(...)` al principio del 
 Copiar y pegar nodos (rama `feature/copiar-pegar`, sobre `feature/composiciones`, sin cambio de formato):
 Ctrl+C / Ctrl+V en `NodeEditor` (portapapeles en memoria, sirve entre composiciones y proyectos); lo que vive fuera
 del nodo viaja con `NodeHost::copyExtra` / `onPasted` (en `CompNodeHost`: el emisor o el Fluido y sus keyframes).
+Cometa (rama `feature/cometa`, sobre `feature/copiar-pegar`, formato 8): `Emitter::Comet`, una bola que se mueve
+(keyframes, Oscilador o Recorrido, `cometPosition`) y deja estela según su velocidad (`FluidSim::emitComet`, con la
+posición del paso anterior en `EmitterState`; un salto > 0,25 no pinta). La bola se dibuja al renderizar encima de
+la tinta (`drawBalls`, recibe los emisores en `render`). Ajustes en secciones Bola / Estela (`emitterParamSection`,
+`NodeHost::section`); color «Según velocidad» (`SpeedColor`, `color2`). Trayectoria del emisor seleccionado en el
+visor: `ofApp::drawMotionPath` (caché hasta que cambia `editCount`). Pendiente: recorrido dibujado con Progreso y
+rebotes.
 **Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, transformar capas, ambilight o audio).

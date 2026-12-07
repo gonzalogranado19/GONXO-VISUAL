@@ -110,6 +110,17 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
   Fluido se pega con todos sus ajustes y sus keyframes; los cables entre los nodos copiados se conservan. Un emisor
   pegado sin su Fluido suelta líquido en el Fluido que se edita, y un Fluido pegado se pone encima de lo que ya se
   veía. La Salida no se copia.
+- Emisor **Cometa**, el quinto tipo (Mayús+A → Cometa, «+ Añadir», Tipo o el nodo Emisor): una bola que se mueve y
+  deja una estela según lo rápido que va. Se anima con keyframes de posición (I en el visor; F9 frena la bola y la
+  estela se afina), con un Oscilador en Posición X / Y o con el Recorrido, que la lleva y la trae en su Dirección
+  (una Cometa nueva ya viene con Recorrido). Ajustes de la **Bola** (Tamaño, Intensidad, Arrastre: cuánto se lleva
+  el líquido que toca) y de la **Estela** (cantidad, Ancho, Velocidad mínima y máxima); despacio no deja estela y,
+  cuanto más rápido, más tinta y más ancha. La bola toma la textura del estilo (una gota con relieve en Metal
+  líquido, una luz en Tinta luminosa). Modo de color nuevo «Según velocidad»: del Color, despacio, al Color rápido.
+  Todo se puede animar con keyframes y mover con nodos.
+- Trayectoria en el visor, como el trazado de movimiento de After Effects: el emisor seleccionado que se mueve
+  (keyframes, nodos o el Recorrido de una Cometa) enseña su recorrido por el área de trabajo, con un punto por
+  fotograma (más separados = más rápido) y un cuadrado en cada keyframe de posición.
 
 ### Cambiado
 - Los emisores sustituyen a «Fuentes de líquido» (número de fuentes, dirección, ritmo, tamaño, empuje y
@@ -145,6 +156,8 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
   el estilo pintaba los emisores con el «color principal», ese color pasa a cada emisor (también sus keyframes y
   cables).
 - Los fps son de todo el proyecto (Ctrl+K); cada composición tiene su duración, su área de trabajo y su cabezal.
+- Formato de proyecto 8: guarda la Cometa y el modo de color «Según velocidad». Los proyectos de formato 1 a 7 se
+  abren igual que antes, sin convertir nada.
 
 ### Corregido
 - En el buscador de Mayús+A del panel Nodos, el nombre y la categoría ya no se pegan.
