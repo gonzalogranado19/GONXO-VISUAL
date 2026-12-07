@@ -15,14 +15,29 @@ struct CompDrive;
 // Arrastrar el dial gira el ángulo; Ctrl lo ajusta en pasos de 15°. helpText: texto de la ayuda (?).
 bool angleDial(const char* label, float& degrees, const char* helpText = nullptr);
 
+// Cómo se ve la composición en el visor cuando no es plana (Salida equirectangular: vistas Equirectangular y
+// Esfera). Los puntos de la composición van de 0 a 1 con y hacia arriba; los de la pantalla, en píxeles.
+struct ViewMap {
+	std::function<bool(const glm::vec2& flat, glm::vec2& screen)> toScreen; // false si ese punto no se ve
+	std::function<bool(const glm::vec2& screen, glm::vec2& flat)> toFlat;   // false si ahí no está la composición
+	float aspect = 1.0f;  // ancho / alto de la composición
+	bool wrapX = false;   // da la vuelta en horizontal (Envolver 360° con «Unir bordes»): x sin límites
+	float maxJump = 0.0f; // salto en píxeles entre puntos seguidos que es la costura (no se unen). 0 = sin costura
+};
+
+// Puntos de la composición en pantalla, en tramos: se corta donde no se ven o donde saltan (la costura).
+std::vector<std::vector<ImVec2>> mapPolyline(const ViewMap& map, const std::vector<glm::vec2>& flat);
+
 // Edición de emisores al estilo Blender: gizmos y atajos en el visor, lista y propiedades en el panel.
 // No guarda estados para deshacer: avisa de los cambios y ofApp guarda el estado al soltar el ratón.
 class EmitterEditor {
 public:
 	// Dibuja los gizmos encima de la imagen del visor y atiende ratón y atajos.
 	// imageMin/imageSize: rectángulo de la imagen en pantalla. hovered: el ratón está sobre el panel Visor.
+	// map: cómo se ve la composición si no es plana (nullptr = la imagen tal cual en el rectángulo).
 	// Devuelve true si ha cambiado algún emisor.
-	bool viewer(std::vector<Emitter>& list, const ImVec2& imageMin, const ImVec2& imageSize, bool hovered, bool showOverlays);
+	bool viewer(std::vector<Emitter>& list, const ImVec2& imageMin, const ImVec2& imageSize, bool hovered, bool showOverlays,
+		const ViewMap* map = nullptr);
 	// Lista de emisores (como el Outliner) y propiedades del seleccionado. aspect = ancho / alto de la salida.
 	bool panel(std::vector<Emitter>& list, float aspect);
 	// Opciones del menú «Añadir». pos: dónde se crea, en coordenadas del visor (0..1).
@@ -72,24 +87,38 @@ private:
 		Drag part = Drag::None;
 	};
 
+	// Un emisor en la pantalla (donde se dibuja ahora).
+	struct Gizmo {
+		bool visible = false;                 // se ve su centro
+		glm::vec2 flat { 0.0f }, c { 0.0f };  // centro en la composición y en pantalla
+		glm::vec2 dir { 1.0f, 0.0f }, side { 0.0f, 1.0f }; // flecha en pantalla y su perpendicular
+		float scale = 1.0f;                   // píxeles por alto de imagen junto al emisor
+		float radius = 0.0f, base = 0.0f;     // radio de la gota; donde empieza la flecha
+		float arrow = 1.0f;                   // píxeles de flecha para un empuje de kPushReference
+		glm::vec2 tip { 0.0f };
+		bool hasA = false, hasB = false;      // se ven los extremos de la Línea
+		glm::vec2 a { 0.0f }, b { 0.0f };
+		std::vector<std::vector<ImVec2>> line;
+	};
+
 	Hit hitTest(const std::vector<Emitter>& list, const glm::vec2& mouse) const;
-	glm::vec2 toScreen(const glm::vec2& n) const;
-	glm::vec2 toNorm(const glm::vec2& s) const;
-	glm::vec2 center(const Emitter& e) const;
-	float dropRadius(const Emitter& e) const;
-	float arrowBase(const Emitter& e) const;
-	float arrowScale() const;
-	glm::vec2 arrowTip(const Emitter& e) const;
+	bool project(const glm::vec2& flat, glm::vec2& screen) const;
+	float scaleAt(const glm::vec2& flat) const;
+	glm::vec2 dirAt(const glm::vec2& flat, float degrees) const;
+	Gizmo gizmo(const Emitter& e) const;
 	void drawEmitter(ImDrawList* dl, const Emitter& e, bool isSelected, bool isHot, bool dimmed) const;
-	void startGrab(std::vector<Emitter>& list, const glm::vec2& mouseNorm);
+	void startGrab(std::vector<Emitter>& list);
+	void moveBy(Emitter& e, const Emitter& start, const glm::vec2& d) const;
 	bool emitterProperties(Emitter& e, float aspect);
 
 	int selected = -1;
 	glm::vec2 viewMin { 0.0f }, viewSize { 1.0f };
+	ViewMap vmap;              // cómo se ve la composición en este fotograma
 
 	Drag drag = Drag::None;
 	Emitter dragStart;         // estado del emisor al empezar a arrastrar o mover con G
-	glm::vec2 dragMouse { 0.0f };
+	glm::vec2 mouseFlat { 0.5f }; // último punto de la composición bajo el ratón
+	glm::vec2 dragTotal { 0.0f }; // lo que se ha movido el ratón desde que empezó el arrastre (en la composición)
 	bool grabbing = false;
 
 	glm::vec2 addPos { 0.5f };

@@ -51,10 +51,12 @@ glm::vec2 clampDelta(const Emitter& e, const glm::vec2& d) {
 	return glm::clamp(d, -lo, glm::vec2(1.0f) - hi);
 }
 
-void moveBy(Emitter& e, const Emitter& start, const glm::vec2& d) {
-	const glm::vec2 c = clampDelta(start, d);
-	e.a = start.a + c;
-	e.b = start.type == Emitter::Line ? start.b + c : e.a;
+// Con los bordes unidos, el centro del emisor vuelve a 0..1 (los dos extremos de una Línea juntos).
+void wrapCenter(Emitter& e) {
+	const float cx = e.type == Emitter::Line ? (e.a.x + e.b.x) * 0.5f : e.a.x;
+	const float k = std::floor(cx);
+	e.a.x -= k;
+	e.b.x -= k;
 }
 
 bool samePlace(const Emitter& x, const Emitter& y) {
@@ -139,36 +141,88 @@ std::string copyName(const std::vector<Emitter>& list, std::string base) {
 }
 
 //--------------------------------------------------------------
-// Coordenadas: el visor va de 0 a 1 con y hacia arriba; la pantalla en píxeles con y hacia abajo.
-
-glm::vec2 EmitterEditor::toScreen(const glm::vec2& n) const {
-	return { viewMin.x + n.x * viewSize.x, viewMin.y + (1.0f - n.y) * viewSize.y };
+std::vector<std::vector<ImVec2>> mapPolyline(const ViewMap& map, const std::vector<glm::vec2>& flat) {
+	std::vector<std::vector<ImVec2>> runs;
+	std::vector<ImVec2> cur;
+	const auto flush = [&]() {
+		if (cur.size() >= 2) runs.push_back(cur);
+		cur.clear();
+	};
+	glm::vec2 prev(0.0f);
+	for (const auto& p : flat) {
+		glm::vec2 s;
+		if (!map.toScreen || !map.toScreen(p, s)) {
+			flush();
+			continue;
+		}
+		if (!cur.empty() && map.maxJump > 0.0f && glm::distance(s, prev) > map.maxJump) flush();
+		cur.push_back(iv(s));
+		prev = s;
+	}
+	flush();
+	return runs;
 }
 
-glm::vec2 EmitterEditor::toNorm(const glm::vec2& s) const {
-	return { (s.x - viewMin.x) / viewSize.x, 1.0f - (s.y - viewMin.y) / viewSize.y };
+//--------------------------------------------------------------
+// Coordenadas: la composición va de 0 a 1 con y hacia arriba; la pantalla en píxeles con y hacia abajo. Sin
+// Salida equirectangular, la imagen ocupa el rectángulo del visor; con ella, vmap dice dónde se ve cada punto.
+
+bool EmitterEditor::project(const glm::vec2& flat, glm::vec2& s) const {
+	return vmap.toScreen(flat, s);
 }
 
-glm::vec2 EmitterEditor::center(const Emitter& e) const {
-	return toScreen(e.type == Emitter::Line ? (e.a + e.b) * 0.5f : e.a);
+// Píxeles por alto de imagen alrededor de un punto (las distancias de la simulación van en altos de imagen).
+float EmitterEditor::scaleAt(const glm::vec2& flat) const {
+	const float eps = 0.01f;
+	glm::vec2 s0, s1;
+	if (project(flat, s0)) {
+		for (float k : { eps, -eps }) {
+			if (project(flat + glm::vec2(0.0f, k), s1)) {
+				const float d = glm::distance(s0, s1);
+				if (vmap.maxJump <= 0.0f || d < vmap.maxJump) return std::max(d / eps, 1.0f);
+			}
+		}
+	}
+	return viewSize.y;
 }
 
-// Radio aproximado de una gota en el visor (las distancias de la simulación van en altos de imagen).
-float EmitterEditor::dropRadius(const Emitter& e) const {
-	return std::sqrt(std::max(e.dropSize, 0.01f) * kDropScale) * viewSize.y;
+// Dirección en pantalla de un ángulo de la composición (grados, 0 = derecha, 90 = arriba) en ese punto.
+glm::vec2 EmitterEditor::dirAt(const glm::vec2& flat, float degrees) const {
+	const float r = glm::radians(degrees);
+	const glm::vec2 d(std::cos(r) / std::max(vmap.aspect, 1e-4f), std::sin(r));
+	const float eps = 0.004f;
+	glm::vec2 s0, s1;
+	if (project(flat, s0)) {
+		for (float k : { eps, -eps }) {
+			if (!project(flat + d * k, s1)) continue;
+			const float len = glm::distance(s0, s1);
+			if (len < 1e-3f || (vmap.maxJump > 0.0f && len > vmap.maxJump)) continue;
+			return (s1 - s0) / len * (k > 0.0f ? 1.0f : -1.0f);
+		}
+	}
+	return screenDir(degrees);
 }
 
-float EmitterEditor::arrowBase(const Emitter& e) const {
-	return e.type == Emitter::Line ? 10.0f : dropRadius(e);
-}
-
-// Longitud en píxeles de la flecha para un empuje de kPushReference.
-float EmitterEditor::arrowScale() const {
-	return 0.3f * viewSize.y;
-}
-
-glm::vec2 EmitterEditor::arrowTip(const Emitter& e) const {
-	return center(e) + screenDir(e.angle) * (arrowBase(e) + std::max(e.push, 0.0f) / kPushReference * arrowScale());
+EmitterEditor::Gizmo EmitterEditor::gizmo(const Emitter& e) const {
+	Gizmo g;
+	g.flat = e.type == Emitter::Line ? (e.a + e.b) * 0.5f : e.a;
+	g.visible = project(g.flat, g.c);
+	if (e.type == Emitter::Line) {
+		g.hasA = project(e.a, g.a);
+		g.hasB = project(e.b, g.b);
+		std::vector<glm::vec2> pts;
+		const int n = 24;
+		for (int i = 0; i <= n; ++i) pts.push_back(glm::mix(e.a, e.b, float(i) / n));
+		g.line = mapPolyline(vmap, pts);
+	}
+	g.scale = scaleAt(g.flat);
+	g.dir = dirAt(g.flat, e.angle);
+	g.side = glm::vec2(-g.dir.y, g.dir.x);
+	g.radius = std::sqrt(std::max(e.dropSize, 0.01f) * kDropScale) * g.scale;
+	g.base = e.type == Emitter::Line ? 10.0f : g.radius;
+	g.arrow = 0.3f * g.scale;
+	g.tip = g.c + g.dir * (g.base + std::max(e.push, 0.0f) / kPushReference * g.arrow);
+	return g;
 }
 
 //--------------------------------------------------------------
@@ -176,14 +230,18 @@ EmitterEditor::Hit EmitterEditor::hitTest(const std::vector<Emitter>& list, cons
 	auto test = [&](int i) {
 		if (!list[i].enabled) return Drag::None;
 		const Emitter& e = shown(list[i]); // donde se dibuja ahora
+		const Gizmo g = gizmo(e);
 		// La Cometa no tiene flecha: su Dirección (la del Recorrido) se cambia en Propiedades.
-		if (e.mode != Emitter::Comet && glm::distance(m, arrowTip(e)) < 9.0f) return Drag::Arrow;
+		if (g.visible && e.mode != Emitter::Comet && glm::distance(m, g.tip) < 9.0f) return Drag::Arrow;
 		if (e.type == Emitter::Line) {
-			const glm::vec2 pa = toScreen(e.a), pb = toScreen(e.b);
-			if (glm::distance(m, pa) < 8.0f) return Drag::HandleA;
-			if (glm::distance(m, pb) < 8.0f) return Drag::HandleB;
-			if (distToSegment(m, pa, pb) < 6.0f) return Drag::Body;
-		} else if (glm::distance(m, center(e)) < std::max(dropRadius(e), 10.0f)) {
+			if (g.hasA && glm::distance(m, g.a) < 8.0f) return Drag::HandleA;
+			if (g.hasB && glm::distance(m, g.b) < 8.0f) return Drag::HandleB;
+			for (const auto& run : g.line) {
+				for (size_t k = 1; k < run.size(); ++k) {
+					if (distToSegment(m, { run[k - 1].x, run[k - 1].y }, { run[k].x, run[k].y }) < 6.0f) return Drag::Body;
+				}
+			}
+		} else if (g.visible && glm::distance(m, g.c) < std::max(g.radius, 10.0f)) {
 			return Drag::Body;
 		}
 		return Drag::None;
@@ -216,25 +274,41 @@ void EmitterEditor::drawEmitter(ImDrawList* dl, const Emitter& e, bool isSelecte
 		dl->AddCircleFilled(iv(p), r, c);
 	};
 
-	const glm::vec2 c = center(e);
-	const glm::vec2 dir = screenDir(e.angle);
-	const glm::vec2 side(-dir.y, dir.x);
-	const float base = arrowBase(e);
+	const Gizmo g = gizmo(e);
+	const glm::vec2 c = g.c;
+	const glm::vec2 dir = g.dir;
+	const glm::vec2 side = g.side;
+	const float base = g.base;
+	// Recorrido: línea fina hasta donde va y viene, en la dirección deg (de la composición), con un tope en cada punta.
+	// Se dibuja por puntos para que en la esfera siga su superficie.
+	const auto wanderLine = [&](float deg) {
+		const float w = std::clamp(e.wanderAmount, 0.0f, 1.0f) * kWanderRange; // en altos de imagen
+		if (w * g.scale <= 1.0f) return;
+		const float r = glm::radians(deg);
+		const glm::vec2 d(std::cos(r) / std::max(vmap.aspect, 1e-4f), std::sin(r));
+		std::vector<glm::vec2> pts;
+		const int n = 24;
+		for (int i = 0; i <= n; ++i) pts.push_back(g.flat + d * (w * (2.0f * float(i) / n - 1.0f)));
+		for (const auto& run : mapPolyline(vmap, pts)) dl->AddPolyline(run.data(), int(run.size()), faint, ImDrawFlags_None, 1.0f);
+		for (float k : { -1.0f, 1.0f }) {
+			const glm::vec2 end = g.flat + d * (w * k);
+			glm::vec2 s;
+			if (!project(end, s)) continue;
+			const glm::vec2 t = dirAt(end, deg);
+			const glm::vec2 across(-t.y, t.x);
+			dl->AddLine(iv(s - across * 4.0f), iv(s + across * 4.0f), faint, 1.0f);
+		}
+	};
 
 	if (e.mode == Emitter::Comet) {
+		if (!g.visible) return;
 		// La bola (su tamaño) y, con Recorrido, la línea por la que va y viene. Sin flecha ni zona.
-		const float r = dropRadius(e);
+		const float r = g.radius;
 		dl->AddCircle(iv(c), r, kShadow, 0, th + 2.0f);
 		dl->AddCircle(iv(c), r, col, 0, th);
 		dl->AddCircle(iv(c), r * 0.6f, faint, 0, 1.0f);
 		dot(c, 2.5f, col);
-		const float w = std::clamp(e.wanderAmount, 0.0f, 1.0f) * kWanderRange * viewSize.y;
-		if (w > 1.0f) {
-			const glm::vec2 p = c - dir * w, q = c + dir * w;
-			dl->AddLine(iv(p), iv(q), faint, 1.0f);
-			dl->AddLine(iv(p - side * 4.0f), iv(p + side * 4.0f), faint, 1.0f);
-			dl->AddLine(iv(q - side * 4.0f), iv(q + side * 4.0f), faint, 1.0f);
-		}
+		wanderLine(e.angle);
 		if (isSelected) {
 			const glm::vec2 at = c + glm::vec2(r + 6.0f, -r - ImGui::GetFontSize());
 			dl->AddText(iv(at + glm::vec2(1.0f)), IM_COL32(0, 0, 0, 160), e.name.c_str());
@@ -244,38 +318,42 @@ void EmitterEditor::drawEmitter(ImDrawList* dl, const Emitter& e, bool isSelecte
 	}
 
 	if (e.type == Emitter::Line) {
-		const glm::vec2 pa = toScreen(e.a), pb = toScreen(e.b);
-		line(pa, pb, th + 0.5f, col);
-		dot(pa, isSelected ? 5.5f : 4.5f, col);
-		dot(pb, isSelected ? 5.5f : 4.5f, col);
+		for (const auto& run : g.line) {
+			dl->AddPolyline(run.data(), int(run.size()), kShadow, ImDrawFlags_None, th + 2.5f);
+			dl->AddPolyline(run.data(), int(run.size()), col, ImDrawFlags_None, th + 0.5f);
+		}
+		if (g.hasA) dot(g.a, isSelected ? 5.5f : 4.5f, col);
+		if (g.hasB) dot(g.b, isSelected ? 5.5f : 4.5f, col);
 	} else {
-		const float r = dropRadius(e);
+		if (!g.visible) return;
+		const float r = g.radius;
 		dl->AddCircle(iv(c), r, kShadow, 0, th + 2.0f);
 		dl->AddCircle(iv(c), r, col, 0, th);
 		dot(c, 2.5f, col);
-		// Recorrido: hasta dónde se balancea el punto.
-		const float w = std::clamp(e.wanderAmount, 0.0f, 1.0f) * kWanderRange * viewSize.y;
-		if (w > 1.0f) {
-			const glm::vec2 p = c - side * w, q = c + side * w;
-			dl->AddLine(iv(p), iv(q), faint, 1.0f);
-			dl->AddLine(iv(p - dir * 4.0f), iv(p + dir * 4.0f), faint, 1.0f);
-			dl->AddLine(iv(q - dir * 4.0f), iv(q + dir * 4.0f), faint, 1.0f);
-		}
+		// Recorrido: hasta dónde se balancea el punto (de lado, perpendicular a la flecha).
+		wanderLine(e.angle + 90.0f);
 	}
+	if (!g.visible) return; // sin centro a la vista no hay flecha
 
 	// Zona: óvalo fino con el área de donde salen las gotas o los disparos.
 	// El chorro continuo no la usa: siempre sale del emisor.
 	const float zone = std::clamp(e.scatter, 0.0f, 1.0f);
 	if (zone > 0.001f && e.mode != Emitter::Stream) {
-		dl->AddEllipse(iv(c), ImVec2(zone * 0.5f * viewSize.x, zone * 0.5f * viewSize.y), faint, 0.0f, 64, 1.0f);
+		std::vector<glm::vec2> pts;
+		const int n = 64;
+		for (int i = 0; i <= n; ++i) {
+			const float t = float(i) / n * 6.2831853f;
+			pts.push_back(g.flat + glm::vec2(std::cos(t), std::sin(t)) * (zone * 0.5f));
+		}
+		for (const auto& run : mapPolyline(vmap, pts)) dl->AddPolyline(run.data(), int(run.size()), faint, ImDrawFlags_None, 1.0f);
 	}
 
 	// Flecha: ángulo = dirección, longitud = empuje. Las líneas finas marcan la apertura del chorro.
-	const glm::vec2 tip = arrowTip(e);
+	const glm::vec2 tip = g.tip;
 	const float len = glm::length(tip - c);
 	if (e.spread > 0.5f) {
 		for (float s : { -0.5f, 0.5f }) {
-			const glm::vec2 d = screenDir(e.angle + s * std::min(e.spread, 360.0f));
+			const glm::vec2 d = dirAt(g.flat, e.angle + s * std::min(e.spread, 360.0f));
 			dl->AddLine(iv(c + d * base), iv(c + d * std::max(len * 0.8f, base + 6.0f)), faint, 1.0f);
 		}
 	}
@@ -285,7 +363,7 @@ void EmitterEditor::drawEmitter(ImDrawList* dl, const Emitter& e, bool isSelecte
 	dl->AddTriangleFilled(iv(tip), iv(back + side * 5.0f), iv(back - side * 5.0f), col);
 
 	if (isSelected) {
-		const float r = e.type == Emitter::Line ? 8.0f : dropRadius(e);
+		const float r = e.type == Emitter::Line ? 8.0f : g.radius;
 		const glm::vec2 at = c + glm::vec2(r + 6.0f, -r - ImGui::GetFontSize());
 		dl->AddText(iv(at + glm::vec2(1.0f)), IM_COL32(0, 0, 0, 160), e.name.c_str());
 		dl->AddText(iv(at), col, e.name.c_str());
@@ -293,10 +371,27 @@ void EmitterEditor::drawEmitter(ImDrawList* dl, const Emitter& e, bool isSelecte
 }
 
 //--------------------------------------------------------------
-bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, const ImVec2& imageSize, bool hovered, bool showOverlays) {
+bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, const ImVec2& imageSize, bool hovered, bool showOverlays,
+	const ViewMap* map) {
 	viewMin = { imageMin.x, imageMin.y };
 	viewSize = { std::max(imageSize.x, 1.0f), std::max(imageSize.y, 1.0f) };
-	const float aspect = viewSize.x / viewSize.y;
+	if (map) {
+		vmap = *map;
+	} else {
+		// La imagen tal cual en el rectángulo del visor.
+		const glm::vec2 vMin = viewMin, vSize = viewSize;
+		vmap = ViewMap();
+		vmap.toScreen = [vMin, vSize](const glm::vec2& n, glm::vec2& s) {
+			s = { vMin.x + n.x * vSize.x, vMin.y + (1.0f - n.y) * vSize.y };
+			return true;
+		};
+		vmap.toFlat = [vMin, vSize](const glm::vec2& s, glm::vec2& n) {
+			n = { (s.x - vMin.x) / vSize.x, 1.0f - (s.y - vMin.y) / vSize.y };
+			return true;
+		};
+		vmap.aspect = vSize.x / vSize.y;
+	}
+	const float aspect = vmap.aspect;
 	if (!hasSelection(list)) {
 		selected = -1;
 		grabbing = false;
@@ -304,7 +399,21 @@ bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, c
 	}
 	ImGuiIO& io = ImGui::GetIO();
 	const glm::vec2 mouse(io.MousePos.x, io.MousePos.y);
-	const glm::vec2 mouseNorm = toNorm(mouse);
+	// Punto de la composición bajo el ratón. Fuera de ella (fuera de la esfera, o en la parte que no ocupa) se
+	// queda el último: lo que se arrastra se para en el borde.
+	{
+		glm::vec2 mf;
+		if (vmap.toFlat(mouse, mf)) {
+			glm::vec2 step = mf - mouseFlat;
+			if (vmap.wrapX) step.x -= std::round(step.x); // por la costura de atrás, el camino corto
+			if (grabbing || drag != Drag::None) dragTotal += step;
+			mouseFlat = mf;
+		}
+	}
+	const auto onImage = [&]() {
+		glm::vec2 mf;
+		return vmap.toFlat(mouse, mf);
+	};
 	bool changed = false;
 	bool clickUsed = false;
 
@@ -320,7 +429,7 @@ bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, c
 	if (grabbing) {
 		Emitter& e = list[selected];
 		const Emitter before = e;
-		moveBy(e, dragStart, mouseNorm - dragMouse);
+		moveBy(e, dragStart, dragTotal);
 		changed |= !samePlace(before, e);
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)
 			|| ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
@@ -342,33 +451,48 @@ bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, c
 		drag = h.part;
 		if (h.index >= 0) {
 			dragStart = list[h.index];
-			dragMouse = mouseNorm;
+			dragTotal = glm::vec2(0.0f);
 		}
 	}
 	if (active && drag != Drag::None && hasSelection(list) && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f)) {
 		Emitter& e = list[selected];
 		const Emitter before = e;
+		// Un extremo de la Línea: donde está el ratón (con los bordes unidos, por el lado más cerca del otro extremo).
+		const auto handle = [&](const glm::vec2& other) {
+			glm::vec2 p = mouseFlat;
+			if (vmap.wrapX) {
+				p.x += std::round(other.x - p.x);
+				p.y = std::clamp(p.y, 0.0f, 1.0f);
+				return p;
+			}
+			return clamp01(p);
+		};
 		switch (drag) {
 		case Drag::Body:
-			moveBy(e, dragStart, mouseNorm - dragMouse);
+			moveBy(e, dragStart, dragTotal);
 			break;
 		case Drag::HandleA:
-			e.a = clamp01(mouseNorm);
+			e.a = handle(e.b);
+			if (vmap.wrapX) wrapCenter(e);
 			break;
 		case Drag::HandleB:
-			e.b = clamp01(mouseNorm);
+			e.b = handle(e.a);
+			if (vmap.wrapX) wrapCenter(e);
 			break;
 		case Drag::Arrow: {
-			// La punta de la flecha marca dirección y empuje. Ctrl: ángulo en pasos de 15°.
-			glm::vec2 v = mouse - center(shown(e));
-			v.y = -v.y;
-			const float len = glm::length(v);
+			// La punta de la flecha marca dirección y empuje. Ctrl: ángulo en pasos de 15°. Se mide en la composición
+			// (en altos de imagen), así vale también sobre la esfera.
+			const Gizmo g = gizmo(shown(e));
+			glm::vec2 v = mouseFlat - g.flat;
+			if (vmap.wrapX) v.x -= std::round(v.x);
+			v.x *= aspect;
+			const float len = glm::length(v) * g.scale; // en píxeles
 			if (len > 2.0f) {
 				float a = glm::degrees(std::atan2(v.y, v.x));
 				if (io.KeyCtrl) a = std::round(a / 15.0f) * 15.0f;
 				e.angle = wrap360(a);
 			}
-			e.push = std::clamp(std::max(len - arrowBase(e), 0.0f) / arrowScale() * kPushReference, 0.0f, 2000.0f);
+			e.push = std::clamp(std::max(len - g.base, 0.0f) / g.arrow * kPushReference, 0.0f, 2000.0f);
 			break;
 		}
 		default:
@@ -381,14 +505,14 @@ bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, c
 	// Atajos de Blender con el ratón sobre el visor.
 	if (hovered && !io.WantTextInput && !grabbing && drag == Drag::None) {
 		if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_A)) {
-			addPos = clamp01(mouseNorm);
+			addPos = onImage() ? clamp01(mouseFlat) : glm::vec2(0.5f);
 			ImGui::OpenPopup("anadir_emisor");
 		} else if (ImGui::IsKeyChordPressed(ImGuiKey_G)) {
-			startGrab(list, mouseNorm);
+			startGrab(list);
 		} else if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_D)) {
 			if (duplicateSelected(list)) {
 				changed = true;
-				startGrab(list, mouseNorm);
+				startGrab(list);
 			}
 		} else if (ImGui::IsKeyChordPressed(ImGuiKey_X) || ImGui::IsKeyChordPressed(ImGuiKey_Delete)) {
 			changed |= deleteSelected(list);
@@ -443,11 +567,21 @@ bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, c
 }
 
 //--------------------------------------------------------------
-void EmitterEditor::startGrab(std::vector<Emitter>& list, const glm::vec2& mouseNorm) {
+void EmitterEditor::startGrab(std::vector<Emitter>& list) {
 	if (!hasSelection(list) || !list[selected].enabled) return;
 	grabbing = true;
 	dragStart = list[selected];
-	dragMouse = mouseNorm;
+	dragTotal = glm::vec2(0.0f);
+}
+
+// Mueve el emisor d (en la composición) desde como estaba al empezar, sin salirse de la imagen. Con los bordes
+// unidos puede pasar por la costura: sale por un lado y entra por el otro.
+void EmitterEditor::moveBy(Emitter& e, const Emitter& start, const glm::vec2& d) const {
+	glm::vec2 c = clampDelta(start, d);
+	if (vmap.wrapX) c.x = d.x;
+	e.a = start.a + c;
+	e.b = start.type == Emitter::Line ? start.b + c : e.a;
+	if (vmap.wrapX) wrapCenter(e);
 }
 
 bool EmitterEditor::addMenuItems(std::vector<Emitter>& list, glm::vec2 pos, float aspect) {

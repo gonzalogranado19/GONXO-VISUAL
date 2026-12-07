@@ -47,7 +47,7 @@ ImU32 headerColor(const std::string& category) {
 	if (category == "Color") return IM_COL32(110, 104, 34, 255);
 	if (category == "Generador") return IM_COL32(29, 114, 94, 255);
 	if (category == "Composición") return IM_COL32(48, 96, 52, 255); // verde de las imágenes, como en Blender
-	if (category == "Salida") return IM_COL32(99, 24, 36, 255);
+	if (category == "Opciones de salida") return IM_COL32(99, 24, 36, 255);
 	return IM_COL32(80, 80, 80, 255);
 }
 
@@ -1163,7 +1163,7 @@ bool NodeEditor::toggleMute(NodeGraph& g, const NodeRegistry& reg) {
 	for (int id : selected) {
 		Node* n = g.find(id);
 		const NodeType* t = n ? reg.find(n->type) : nullptr;
-		if (!n || (t && t->category == "Salida")) continue;
+		if (!n || (t && t->category == "Opciones de salida")) continue; // la Salida no se silencia
 		n->muted = !n->muted;
 		changed = true;
 	}

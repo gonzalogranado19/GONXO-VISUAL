@@ -9,6 +9,7 @@
 #include "modules/fluid/EmitterEditor.h"
 #include "modules/fluid/FluidNodes.h"
 #include "modules/fluid/FluidSim.h"
+#include "modules/sphere/SphereRender.h"
 
 #include <deque>
 #include <functional>
@@ -34,7 +35,10 @@ private:
 	// Interfaz
 	void drawMenuBar();
 	void drawViewer();
-	void drawMotionPath(const gv::Composition& c, const ImVec2& imageMin, const ImVec2& size);
+	void drawMotionPath(const gv::Composition& c, const gv::ViewMap& map, const ImVec2& clipMin, const ImVec2& clipMax);
+	// Dónde se ve cada punto de la composición abierta en el visor (Plano, Equirectangular o Esfera), para los
+	// emisores y su trayectoria. imageMin/size: rectángulo de la imagen (en la Esfera, el del visor entero).
+	gv::ViewMap viewerMap(const ImVec2& imageMin, const ImVec2& size) const;
 	void drawProperties();
 	void drawCompProperties(gv::Composition& c, bool& changed);   // composición de nodos abierta
 	void drawGeneralProperties(bool& changed);                     // composición general abierta
@@ -94,6 +98,11 @@ private:
 	void stepSimulation(double budgetMs);
 	// Lo abierto en el fotograma f, en target (con su fondo). view: parte de la imagen (zoom del visor).
 	void renderFrame(ofFbo& target, gv::Compositor& comp, int f, const glm::vec4& view);
+	// Salida equirectangular: lo abierto puesto en la esfera, como imagen equirectangular (2:1). La composición
+	// plana se pinta antes en flat con flatComp; comp junta las capas de la composición general.
+	void renderEquirect(ofFbo& target, gv::Compositor& comp, gv::Compositor& flatComp, ofFbo& flat, int f, const glm::vec4& view);
+	bool equirectOutput() const;       // lo abierto sale como imagen equirectangular
+	glm::ivec2 equirectSize() const;   // y de este tamaño (su Resolución)
 	void advanceFrame();               // reproducción: siguiente fotograma (o vuelta al inicio)
 	void goToFrame(int f);
 	void togglePlay();
@@ -183,6 +192,17 @@ private:
 	bool viewPanning = false;
 	glm::vec4 previewView { 0.0f, 0.0f, 1.0f, 1.0f }; // parte de la imagen que se ve
 
+	// Salida equirectangular: el visor la enseña plana (como se edita), equirectangular (como se exporta) o en una
+	// esfera en 3D (como se verá). viewMode es lo elegido; shownView lo que se ve (sin ella, siempre Plano).
+	enum ViewMode { ViewFlat = 0, ViewEquirect = 1, ViewSphere = 2 };
+	int viewMode = ViewSphere;
+	int shownView = ViewFlat;
+	gv::SphereCamera sphereCam;
+	bool sphereOrbiting = false;
+	gv::SphereRender sphere;
+	gv::Compositor viewFlatCompositor, exportFlatCompositor;
+	ofFbo viewFlat, viewEq; // la composición plana y la equirectangular que se pone en la esfera del visor
+
 	struct ExportJob {
 		bool active = false;
 		bool sequence = true;
@@ -198,6 +218,8 @@ private:
 		size_t maxPending = 2;
 		std::deque<std::future<bool>> pending; // PNG comprimiéndose en paralelo
 		ofFbo fbo;
+		bool equirect = false;    // Salida equirectangular: fbo es la imagen 2:1 y flat la composición plana
+		ofFbo flat;
 	};
 	ExportJob job;
 

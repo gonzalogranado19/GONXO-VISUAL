@@ -72,6 +72,15 @@ const EmitterParamDef* findEmitterParam(const std::string& key) {
 	return nullptr;
 }
 
+const SphereParamDef* findSphereParam(const std::string& key) {
+	for (const auto& p : sphereParamDefs()) {
+		if (p.socket.key == key) return &p;
+	}
+	return nullptr;
+}
+
+const char* const kOutputCategory = "Opciones de salida";
+
 // Centro del emisor (Punto: su posición; Línea: el centro del segmento).
 glm::vec2 emitterCenter(const Emitter& e) {
 	return e.type == Emitter::Line ? (e.a + e.b) * 0.5f : e.a;
@@ -98,7 +107,9 @@ void writeEmitter(Emitter& e, const EmitterParamDef& p, const NodeValue& v) {
 		*p.color(e) = toColor(v);
 	} else {
 		glm::vec2 c = emitterCenter(e);
-		(p.socket.key == "x" ? c.x : c.y) = std::clamp(v.x, 0.0f, 1.0f);
+		// La x puede salirse un poco: con «Unir bordes» (Envolver 360°) un emisor cruza el borde y sigue por el otro lado.
+		if (p.socket.key == "x") c.x = std::clamp(v.x, -1.0f, 2.0f);
+		else c.y = std::clamp(v.x, 0.0f, 1.0f);
 		setEmitterCenter(e, c);
 	}
 }
@@ -260,6 +271,116 @@ const std::vector<EmitterParamDef>& emitterParamDefs() {
 	return defs;
 }
 
+const std::vector<SphereParamDef>& sphereParamDefs() {
+	static const std::vector<SphereParamDef> defs = [] {
+		std::vector<SphereParamDef> d;
+		const auto num = [&](SocketDef s, float* (*ref)(SphereSettings&)) {
+			SphereParamDef p;
+			p.socket = s;
+			p.number = ref;
+			d.push_back(p);
+		};
+		num(angleParam("turn", "Giro", "Esfera",
+				"Hacia dónde mira el centro de la composición, dando la vuelta a la esfera: 0° = al frente (el centro de "
+				"la imagen equirectangular), 90° = a la derecha, 180° = detrás. Animado, el contenido gira alrededor de la esfera."),
+			[](SphereSettings& s) { return &s.turn; });
+		num(param("latitude", "Latitud", "Esfera", -90.0f, 90.0f, "%.0f°",
+				"Altura del centro de la composición: 0° = el ecuador, 90° = arriba del todo (polo norte), -90° = abajo."),
+			[](SphereSettings& s) { return &s.latitude; });
+		num(param("height", "Alto", "Esfera", 5.0f, 180.0f, "%.0f°",
+				"Cuánto cubre de arriba abajo. 180° = de polo a polo. Menos deja los polos con el color de fondo (allí todo "
+				"se aprieta). Para que no se deforme: 360° × alto ÷ ancho de la Salida (180° con una salida 2:1)."),
+			[](SphereSettings& s) { return &s.height; });
+		num(param("width", "Ancho", "Esfera", 1.0f, 170.0f, "%.0f°",
+				"Ancho del plano en grados (el campo de visión). El alto sale de la proporción de la composición."),
+			[](SphereSettings& s) { return &s.width; });
+		num(param("roll", "Rotación", "Esfera", -180.0f, 180.0f, "%.0f°", "Gira el plano sobre sí mismo."),
+			[](SphereSettings& s) { return &s.roll; });
+		num(param("tilt", "Inclinación", "Esfera", 0.0f, 180.0f, "%.0f°",
+				"Hacia dónde apunta el centro del domo: 0° = arriba del todo (polo norte), 90° = al frente (con el Giro), "
+				"180° = abajo."),
+			[](SphereSettings& s) { return &s.tilt; });
+		num(param("aperture", "Apertura", "Esfera", 5.0f, 360.0f, "%.0f°",
+				"Cuánto cubre el domo: 180° = media esfera, 360° = la esfera entera (el borde de la composición llega al "
+				"polo de abajo)."),
+			[](SphereSettings& s) { return &s.aperture; });
+		return d;
+	}();
+	return defs;
+}
+
+bool sphereParamUsed(const SphereSettings& s, const std::string& key) {
+	if (key == "latitude") return s.shape != SphereSettings::Dome;
+	if (key == "height") return s.shape == SphereSettings::Wrap;
+	if (key == "width" || key == "roll") return s.shape == SphereSettings::Plane;
+	if (key == "tilt" || key == "aperture") return s.shape == SphereSettings::Dome;
+	return true;
+}
+
+bool isOutputType(const std::string& type) {
+	return type == "output" || type == "outputEquirect";
+}
+
+const Node* findOutput(const NodeGraph& g) {
+	for (const auto& n : g.nodes) {
+		if (isOutputType(n.type)) return &n;
+	}
+	return nullptr;
+}
+
+Node* findOutput(NodeGraph& g) {
+	for (auto& n : g.nodes) {
+		if (isOutputType(n.type)) return &n;
+	}
+	return nullptr;
+}
+
+bool compEquirect(const Composition& c) {
+	const Node* out = findOutput(c.graph);
+	return out && out->type == "outputEquirect";
+}
+
+int setOutputKind(Composition& c, bool equirect, glm::vec2 pos) {
+	NodeGraph& g = c.graph;
+	const std::string type = equirect ? "outputEquirect" : "output";
+	const Node* old = findOutput(g);
+	if (old && old->type == type) return old->id;
+	const int oldId = old ? old->id : 0;
+	const int id = g.add(type, pos).id; // old deja de valer
+	// Sus cables pasan al nodo nuevo (Imagen y Fondo; los de la esfera solo si el nuevo los tiene).
+	for (auto& l : g.links) {
+		if (l.toNode == oldId) l.toNode = id;
+	}
+	if (!equirect) {
+		g.links.erase(std::remove_if(g.links.begin(), g.links.end(), [&](const Link& l) {
+			return l.toNode == id && l.toSocket != "image" && l.toSocket != "background";
+		}), g.links.end());
+	}
+	if (oldId) g.remove(oldId);
+	return id;
+}
+
+int switchOutput(Composition& c, bool equirect, glm::vec2 pos, std::string& message) {
+	const bool was = compEquirect(c);
+	const int id = setOutputKind(c, equirect, pos);
+	if (was == equirect) return id;
+	if (!equirect) {
+		message = "Salida normal: la composición se ve y se exporta plana.";
+		return id;
+	}
+	message = "Salida equirectangular: en el visor, «Vista» cambia entre Plano, Equirectangular y Esfera.";
+	// Envolver 360°: los bordes izquierdo y derecho se juntan detrás; unidos, no se nota la costura.
+	if (c.sphere.shape == SphereSettings::Wrap) {
+		bool any = false;
+		for (auto& f : c.fluids) {
+			any |= !f.wrapX;
+			f.wrapX = true;
+		}
+		if (any) message += " «Unir bordes» activado en los Fluidos para que no se vea la costura de detrás.";
+	}
+	return id;
+}
+
 std::string emitterParamLabel(const Emitter& e, const std::string& key, bool shortForm) {
 	const int m = e.mode;
 	if (m == Emitter::Comet) {
@@ -393,13 +514,43 @@ std::vector<NodeType> fluidNodeTypes() {
 		NodeType t;
 		t.key = "output";
 		t.label = "Salida";
-		t.category = "Salida";
-		t.help = "Lo que se ve en el visor y lo que se exporta, sobre el Fondo de la composición.";
+		t.category = kOutputCategory;
+		t.help = "Lo que se ve en el visor y lo que se exporta, sobre el Fondo de la composición: la imagen plana, a la "
+			"resolución de la Salida del proyecto.";
 		t.width = 150.0f;
 		t.unique = true;
-		t.addable = false;
+		t.addable = false; // se añade con las entradas de «Opciones de salida» del host: sustituye a la otra Salida
 		SocketDef image = outputSocket("image", "Imagen", SocketKind::Image);
 		t.inputs = { image, backgroundSocket() };
+		types.push_back(t);
+	}
+	{
+		NodeType t;
+		t.key = "outputEquirect";
+		t.label = "Salida equirectangular";
+		t.category = kOutputCategory;
+		t.help = "Como la Salida, pero pone la composición en una esfera y saca la imagen equirectangular (2:1): la esfera "
+			"desenrollada, la que piden las pantallas esféricas, los vídeos 360° y los servidores de vídeo de esferas. "
+			"En el visor, «Vista» enseña la composición plana, la imagen equirectangular o la esfera en 3D.";
+		t.width = 205.0f;
+		t.unique = true;
+		t.addable = false;
+		OptionDef shape;
+		shape.key = "shape";
+		shape.label = "Forma";
+		shape.items = sphereShapeNames();
+		shape.help = sphereShapeHelp();
+		t.options.push_back(shape);
+		OptionDef res;
+		res.key = "resolution";
+		res.label = "Resolución";
+		res.items = sphereResolutionNames();
+		res.def = 2;
+		res.help = "Tamaño de la imagen equirectangular que se exporta (siempre el doble de ancha que de alta).";
+		t.options.push_back(res);
+		SocketDef image = outputSocket("image", "Imagen", SocketKind::Image);
+		t.inputs = { image, backgroundSocket() };
+		for (const auto& p : sphereParamDefs()) t.inputs.push_back(p.socket);
 		types.push_back(t);
 	}
 	return types;
@@ -479,16 +630,27 @@ CompDrive evaluateComp(const Composition& c, const NodeRegistry& reg, const Eval
 		for (uint32_t id : it->second) d.fluids[id].emitters.push_back(e);
 	}
 
-	// Salida: el Fondo y el árbol de imágenes.
-	const Node* out = g.findType("output");
+	// Salida: el Fondo, la esfera (Salida equirectangular) y el árbol de imágenes.
+	d.sphere = c.sphere;
+	const Node* out = findOutput(g);
 	if (!out) return d;
-	const NodeType* outType = reg.find("output");
+	const NodeType* outType = reg.find(out->type);
 	if (outType && ev.activeLink(*out, "background")) {
 		const int i = outType->inputIndex("background");
 		if (i >= 0) {
 			d.background = toColor(ev.input(*out, outType->inputs[i]));
 			d.backgroundDriven = true;
 		}
+	}
+	d.equirect = out->type == "outputEquirect";
+	if (d.equirect && outType) {
+		for (const auto& p : sphereParamDefs()) {
+			const int i = outType->inputIndex(p.socket.key);
+			if (i < 0 || !ev.activeLink(*out, p.socket.key)) continue;
+			*p.number(d.sphere) = limit(p.socket, ev.input(*out, outType->inputs[i]).x);
+			d.sphereDriven.insert(p.socket.key);
+		}
+		clampSphere(d.sphere);
 	}
 	const NodeType* mixType = reg.find("mixImage");
 	std::set<int> visiting;
@@ -563,12 +725,12 @@ bool syncCompGraph(Composition& c, uint32_t defaultFluid) {
 	}
 	if (!c.fluid(defaultFluid)) defaultFluid = c.fluids.front().id;
 
-	// Solo una Salida.
+	// Solo una Salida (la normal o la equirectangular).
 	{
 		std::vector<int> extra;
 		bool first = true;
 		for (const auto& n : g.nodes) {
-			if (n.type != "output") continue;
+			if (!isOutputType(n.type)) continue;
 			if (first) first = false;
 			else extra.push_back(n.id);
 		}
@@ -600,16 +762,16 @@ bool syncCompGraph(Composition& c, uint32_t defaultFluid) {
 			any = true;
 		}
 		if (!any) {
-			if (const Node* out = g.findType("output")) pos = out->pos - glm::vec2(280.0f, 0.0f);
+			if (const Node* out = findOutput(g)) pos = out->pos - glm::vec2(280.0f, 0.0f);
 		}
 		Node& n = g.add("fluid", pos);
 		n.bound = f.id;
 		const int id = n.id;
-		const Node* out = g.findType("output");
+		const Node* out = findOutput(g);
 		if (out && !g.hasLinkInto(out->id, "image")) g.links.push_back({ id, "image", out->id, "image" });
 		changed = true;
 	}
-	if (!g.findType("output")) {
+	if (!findOutput(g)) {
 		const Node* first = g.findBound("fluid", c.fluids.front().id);
 		const glm::vec2 pos = first ? first->pos + glm::vec2(280.0f, 0.0f) : glm::vec2(280.0f, 0.0f);
 		const int fluidId = first ? first->id : 0;
@@ -655,7 +817,7 @@ bool syncCompGraph(Composition& c, uint32_t defaultFluid) {
 // La Imagen de un nodo llega a la Salida: directamente si no le llegaba nada; si no, con un Mezclar imágenes
 // (lo de antes de Fondo y este nodo Encima).
 static void attachImage(NodeGraph& g, int nodeId) {
-	const Node* out = g.findType("output");
+	const Node* out = findOutput(g);
 	if (!out) return;
 	const int outId = out->id;
 	const auto in = g.linksInto(outId, "image");
@@ -766,6 +928,75 @@ bool backgroundWidget(Composition& c, const CompDrive& d) {
 	return changed;
 }
 
+namespace {
+
+// Un ajuste de la esfera en Propiedades: con su rombo de keyframe; morado si lo mueve un cable.
+bool sphereParamWidget(const SphereParamDef& p, Composition& c, const CompDrive& d) {
+	const SocketDef& s = p.socket;
+	const std::string label = s.label + "##esfera_" + s.key;
+	bool changed = false;
+	float liveValue = *p.number(const_cast<SphereSettings&>(d.sphere));
+	const bool driven = d.sphereDriven.count(s.key) > 0;
+	animBegin(spherePath(s.key), s.angle ? ImGui::GetFrameHeight() * 1.9f : 0.0f);
+	if (s.angle) {
+		if (driven) {
+			beginDriven();
+			angleDial(label.c_str(), liveValue, s.help.c_str());
+			endDriven();
+		} else {
+			changed = angleDial(label.c_str(), *p.number(c.sphere), s.help.c_str());
+		}
+		animEnd();
+		return changed;
+	}
+	if (driven) {
+		beginDriven();
+		ImGui::SliderFloat(label.c_str(), &liveValue, s.min, s.max, s.format.c_str());
+		endDriven();
+	} else {
+		changed = ImGui::SliderFloat(label.c_str(), p.number(c.sphere), s.min, s.max, s.format.c_str(), ImGuiSliderFlags_AlwaysClamp);
+	}
+	animEnd();
+	help(s.help.c_str());
+	return changed;
+}
+
+}
+
+bool sphereWidgets(Composition& c, const CompDrive& d) {
+	bool changed = false;
+	const auto& shapes = sphereShapeNames();
+	int shape = std::clamp(c.sphere.shape, 0, int(shapes.size()) - 1);
+	if (ImGui::BeginCombo("Forma##esfera", shapes[shape].c_str())) {
+		for (int i = 0; i < int(shapes.size()); ++i) {
+			if (ImGui::Selectable(shapes[i].c_str(), i == shape) && i != shape) {
+				c.sphere.shape = i;
+				changed = true;
+			}
+		}
+		ImGui::EndCombo();
+	}
+	help(sphereShapeHelp());
+	for (const auto& p : sphereParamDefs()) {
+		if (sphereParamUsed(c.sphere, p.socket.key)) changed |= sphereParamWidget(p, c, d);
+	}
+	const auto names = sphereResolutionNames();
+	int res = std::clamp(c.sphere.resolution, 0, int(names.size()) - 1);
+	if (ImGui::BeginCombo("Resolución##esfera", names[res].c_str())) {
+		for (int i = 0; i < int(names.size()); ++i) {
+			if (ImGui::Selectable(names[i].c_str(), i == res) && i != res) {
+				c.sphere.resolution = i;
+				changed = true;
+			}
+		}
+		ImGui::EndCombo();
+	}
+	help("Tamaño de la imagen equirectangular que se exporta (siempre el doble de ancha que de alta). La composición "
+		"se calcula a la resolución de la Salida del proyecto y se pone en la esfera a este tamaño.");
+	if (changed) clampSphere(c.sphere);
+	return changed;
+}
+
 //--------------------------------------------------------------
 std::string fluidPath(uint32_t fluid, const std::string& key) {
 	return "fluid." + std::to_string(fluid) + "." + key;
@@ -777,6 +1008,21 @@ std::string emitterPath(uint32_t seed, const std::string& key) {
 
 std::string outputPath(const std::string& key) {
 	return "output." + key;
+}
+
+std::string spherePath(const std::string& key) {
+	return "sphere." + key;
+}
+
+namespace {
+
+// Ajuste de la esfera de una ruta "sphere.<clave>" (nullptr si no lo es).
+const SphereParamDef* sphereParamOf(const std::string& path) {
+	const std::string prefix = "sphere.";
+	if (path.compare(0, prefix.size(), prefix) != 0) return nullptr;
+	return findSphereParam(path.substr(prefix.size()));
+}
+
 }
 
 bool emitterPathSeed(const std::string& path, uint32_t& seed) {
@@ -809,6 +1055,10 @@ bool CompAnimHost::read(const std::string& path, NodeValue& out) const {
 		out = fromColor(c.background);
 		return true;
 	}
+	if (const SphereParamDef* sp = sphereParamOf(path)) {
+		out = NodeValue(*sp->number(c.sphere));
+		return true;
+	}
 	Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	if (!p) return false;
@@ -827,6 +1077,10 @@ bool CompAnimHost::write(const std::string& path, const NodeValue& v) {
 		c.background = toColor(v);
 		return true;
 	}
+	if (const SphereParamDef* sp = sphereParamOf(path)) {
+		*sp->number(c.sphere) = limit(sp->socket, v.x);
+		return true;
+	}
 	Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	if (!p) return false;
@@ -838,6 +1092,7 @@ std::string CompAnimHost::group(const std::string& path) const {
 	std::string key;
 	if (const FluidParams* f = fluid(path, key)) return f->name;
 	if (path == outputPath("background")) return "Salida";
+	if (sphereParamOf(path)) return "Salida equirectangular";
 	const Emitter* e = emitter(path, key);
 	return e ? e->name : "?";
 }
@@ -849,6 +1104,7 @@ std::string CompAnimHost::label(const std::string& path) const {
 		return p->socket.section + " / " + p->socket.label;
 	}
 	if (path == outputPath("background")) return "Fondo";
+	if (const SphereParamDef* sp = sphereParamOf(path)) return sp->socket.label;
 	const Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	if (!p) return path;
@@ -862,6 +1118,7 @@ int CompAnimHost::order(const std::string& path) const {
 		return 100 * int(f - c.fluids.data()) + int(findFluidParam(key) - fluidParamDefs().data());
 	}
 	if (path == outputPath("background")) return 900;
+	if (const SphereParamDef* sp = sphereParamOf(path)) return 910 + int(sp - sphereParamDefs().data());
 	const Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	if (!p) return 1 << 30;
@@ -880,6 +1137,7 @@ bool CompAnimHost::isColor(const std::string& path) const {
 std::string CompAnimHost::format(const std::string& path) const {
 	std::string key;
 	if (fluid(path, key)) return findFluidParam(key)->socket.format;
+	if (const SphereParamDef* sp = sphereParamOf(path)) return sp->socket.format;
 	const Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	return p ? p->socket.format : "%.2f";
@@ -916,8 +1174,14 @@ bool CompNodeHost::getValue(const Node& n, const SocketDef& s, NodeValue& out) c
 		out = readEmitter(*e, *p);
 		return true;
 	}
-	if (n.type == "output" && s.key == "background") {
+	if (isOutputType(n.type) && s.key == "background") {
 		out = fromColor(c.background);
+		return true;
+	}
+	if (n.type == "outputEquirect") {
+		const SphereParamDef* p = findSphereParam(s.key);
+		if (!p) return false;
+		out = NodeValue(*p->number(const_cast<SphereSettings&>(c.sphere)));
 		return true;
 	}
 	return false;
@@ -937,8 +1201,14 @@ bool CompNodeHost::setValue(Node& n, const SocketDef& s, const NodeValue& v) {
 		writeEmitter(*e, *p, v);
 		return true;
 	}
-	if (n.type == "output" && s.key == "background") {
+	if (isOutputType(n.type) && s.key == "background") {
 		c.background = toColor(v);
+		return true;
+	}
+	if (n.type == "outputEquirect") {
+		const SphereParamDef* p = findSphereParam(s.key);
+		if (!p) return false;
+		*p->number(c.sphere) = limit(s, v.x);
 		return true;
 	}
 	return false;
@@ -965,6 +1235,7 @@ std::string CompNodeHost::section(const Node& n, const SocketDef& s) const {
 
 bool CompNodeHost::inputVisible(const Node& n, const SocketDef& s) const {
 	if (const Emitter* e = emitterOf(n)) return emitterParamUsed(*e, s.key);
+	if (n.type == "outputEquirect") return sphereParamUsed(c.sphere, s.key);
 	if (const FluidParams* f = fluidOf(n)) {
 		// La superficie depende del estilo: Tinta luminosa tiene Intensidad y Relieve; los demás, el material.
 		const bool ink = emissiveStyle(*f);
@@ -978,6 +1249,12 @@ bool CompNodeHost::getOption(const Node& n, const OptionDef& o, int& out) const 
 	if (const FluidParams* f = fluidOf(n)) {
 		if (o.key == "palette") out = f->palette;
 		else if (o.key == "quality") out = f->quality;
+		else return false;
+		return true;
+	}
+	if (n.type == "outputEquirect") {
+		if (o.key == "shape") out = c.sphere.shape;
+		else if (o.key == "resolution") out = c.sphere.resolution;
 		else return false;
 		return true;
 	}
@@ -995,6 +1272,13 @@ bool CompNodeHost::setOption(Node& n, const OptionDef& o, int v) {
 		else return false;
 		return true;
 	}
+	if (n.type == "outputEquirect") {
+		if (o.key == "shape") c.sphere.shape = v;
+		else if (o.key == "resolution") c.sphere.resolution = v;
+		else return false;
+		clampSphere(c.sphere);
+		return true;
+	}
 	Emitter* e = emitterOf(n);
 	if (!e || o.key != "mode") return false;
 	const auto& order = emitterModeOrder();
@@ -1003,7 +1287,7 @@ bool CompNodeHost::setOption(Node& n, const OptionDef& o, int v) {
 }
 
 bool CompNodeHost::canDelete(const Node& n) const {
-	if (n.type == "output") return false;
+	if (isOutputType(n.type)) return false; // se cambia por la otra desde Añadir › Opciones de salida
 	if (n.type == "fluid") return c.fluids.size() > 1;
 	return true;
 }
@@ -1018,7 +1302,7 @@ void CompNodeHost::onDelete(const Node& n) {
 }
 
 bool CompNodeHost::canDuplicate(const Node& n) const {
-	return n.type != "output";
+	return !isOutputType(n.type);
 }
 
 void CompNodeHost::onDuplicated(NodeGraph& g, int sourceId, int copyId) {
@@ -1187,6 +1471,15 @@ std::vector<NodeHost::AddEntry> CompNodeHost::addEntries() {
 		entries.push_back({ "Generador", k.label, std::string(k.help) + " Sale en el centro de la imagen, conectado al Fluido que se edita.",
 			[this, mode, shape](NodeGraph& g, glm::vec2 p) { return addEmitter(g, p, mode, shape); } });
 	}
+	// Opciones de salida: cada composición tiene una Salida; elegir la otra la sustituye, con sus cables.
+	entries.push_back({ kOutputCategory, "Salida",
+		"La salida normal: la imagen plana, a la resolución de la Salida del proyecto. Sustituye a la Salida "
+		"equirectangular (con sus cables).",
+		[this](NodeGraph&, glm::vec2 p) { return switchOutput(c, false, p, message); } });
+	entries.push_back({ kOutputCategory, "Salida equirectangular",
+		"Pone la composición en una esfera y saca la imagen equirectangular (2:1) para pantallas esféricas, vídeos 360° o "
+		"cúpulas. Sustituye a la Salida (con sus cables). En el visor, «Vista» enseña la esfera en 3D.",
+		[this](NodeGraph&, glm::vec2 p) { return switchOutput(c, true, p, message); } });
 	return entries;
 }
 

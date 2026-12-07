@@ -102,6 +102,7 @@
     <ClCompile Include="src\ofAppProject.cpp" />
     <ClCompile Include="src\core\Layer.cpp" />
     <ClCompile Include="src\core\Project.cpp" />
+    <ClCompile Include="src\core\Sphere.cpp" />
     <ClCompile Include="src\core\Ui.cpp" />
     <ClCompile Include="src\core\WinFiles.cpp" />
     <ClCompile Include="src\core\anim\AnimUi.cpp" />
@@ -114,6 +115,7 @@
     <ClCompile Include="src\modules\fluid\EmitterEditor.cpp" />
     <ClCompile Include="src\modules\fluid\FluidNodes.cpp" />
     <ClCompile Include="src\modules\fluid\FluidSim.cpp" />
+    <ClCompile Include="src\modules\sphere\SphereRender.cpp" />
     <ClCompile Include="$(GV_OF)addons\ofxImGui\src\BaseEngine.cpp" />
     <ClCompile Include="$(GV_OF)addons\ofxImGui\src\DefaultTheme.cpp" />
     <ClCompile Include="$(GV_OF)addons\ofxImGui\src\EngineGLFW.cpp" />
@@ -142,6 +144,7 @@
     <ClInclude Include="src\ofAppShared.h" />
     <ClInclude Include="src\core\Layer.h" />
     <ClInclude Include="src\core\Project.h" />
+    <ClInclude Include="src\core\Sphere.h" />
     <ClInclude Include="src\core\Ui.h" />
     <ClInclude Include="src\core\Version.h" />
     <ClInclude Include="src\core\WinFiles.h" />
@@ -155,6 +158,7 @@
     <ClInclude Include="src\modules\fluid\EmitterEditor.h" />
     <ClInclude Include="src\modules\fluid\FluidNodes.h" />
     <ClInclude Include="src\modules\fluid\FluidSim.h" />
+    <ClInclude Include="src\modules\sphere\SphereRender.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(GV_OF)libs\openFrameworksCompiled\project\vs\openframeworksLib.vcxproj">

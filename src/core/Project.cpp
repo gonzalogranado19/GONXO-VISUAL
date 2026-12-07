@@ -122,13 +122,14 @@ void readFluidParams(const ofJson& s, FluidParams& f) {
 	f.glowRadius = s.value("glowRadius", f.glowRadius);
 	f.glowThreshold = s.value("glowThreshold", f.glowThreshold);
 	f.quality = std::clamp(s.value("quality", f.quality), 0, 3);
+	f.wrapX = s.value("wrapX", f.wrapX); // formato 9: Unir bordes
 }
 
 ofJson fluidToJson(const FluidParams& f) {
 	return {
 		{ "id", f.id }, { "name", f.name }, { "palette", f.palette },
 		{ "speed", f.speed }, { "viscosity", f.viscosity }, { "curl", f.curl }, { "fade", f.fade },
-		{ "gravityAngle", f.gravityAngle }, { "gravity", f.gravity }, { "closedWalls", f.closedWalls },
+		{ "gravityAngle", f.gravityAngle }, { "gravity", f.gravity }, { "closedWalls", f.closedWalls }, { "wrapX", f.wrapX },
 		{ "shine", f.shine }, { "relief", f.relief }, { "edge", f.edge }, { "metal", f.metal }, { "shadow", f.shadow },
 		{ "inkGain", f.inkGain }, { "inkRelief", f.inkRelief },
 		{ "glow", f.glow }, { "glowRadius", f.glowRadius }, { "glowThreshold", f.glowThreshold },
@@ -182,6 +183,30 @@ void cleanTracks(Composition& c) {
 }
 
 //--------------------------------------------------------------
+ofJson sphereToJson(const SphereSettings& s) {
+	return {
+		{ "shape", s.shape }, { "turn", s.turn }, { "latitude", s.latitude }, { "height", s.height }, { "width", s.width },
+		{ "roll", s.roll }, { "tilt", s.tilt }, { "aperture", s.aperture }, { "resolution", s.resolution },
+	};
+}
+
+// Formato 9. Sin "sphere" (proyectos anteriores): los valores por defecto (Envolver 360°).
+SphereSettings sphereFromJson(const ofJson& j) {
+	SphereSettings s;
+	if (!j.is_object()) return s;
+	s.shape = j.value("shape", s.shape);
+	s.turn = j.value("turn", s.turn);
+	s.latitude = j.value("latitude", s.latitude);
+	s.height = j.value("height", s.height);
+	s.width = j.value("width", s.width);
+	s.roll = j.value("roll", s.roll);
+	s.tilt = j.value("tilt", s.tilt);
+	s.aperture = j.value("aperture", s.aperture);
+	s.resolution = j.value("resolution", s.resolution);
+	clampSphere(s);
+	return s;
+}
+
 ofJson compToJson(const Composition& c) {
 	ofJson fluids = ofJson::array();
 	for (const auto& f : c.fluids) fluids.push_back(fluidToJson(f));
@@ -189,6 +214,7 @@ ofJson compToJson(const Composition& c) {
 	for (const auto& e : c.emitters) emitters.push_back(emitterToJson(e));
 	return {
 		{ "id", c.id }, { "name", c.name }, { "seed", c.seed }, { "background", colorToJson(c.background) },
+		{ "sphere", sphereToJson(c.sphere) },
 		{ "fluids", fluids }, { "emitters", emitters },
 		{ "graph", graphToJson(c.graph) }, { "timeline", timelineToJson(c.timeline) },
 		{ "animation", animationToJson(c.animation) },
@@ -201,6 +227,7 @@ Composition compFromJson(const ofJson& j, int format) {
 	c.name = j.value("name", c.name);
 	c.seed = j.value("seed", c.seed);
 	c.background = colorFromJson(j.value("background", ofJson()), c.background);
+	c.sphere = sphereFromJson(j.value("sphere", ofJson()));
 	c.fluids.clear();
 	if (j.contains("fluids") && j["fluids"].is_array()) {
 		for (const auto& f : j["fluids"]) c.fluids.push_back(fluidFromJson(f));
@@ -623,6 +650,7 @@ ofJson projectToJson(const ProjectData& d) {
 	j["general"] = {
 		{ "layers", layers }, { "background", colorToJson(d.general.background) },
 		{ "timeline", timelineToJson(d.general.timeline) }, { "animation", animationToJson(d.general.animation) },
+		{ "equirect", d.general.equirect }, { "sphereResolution", d.general.sphereResolution },
 	};
 	j["export"] = { { "folder", d.exportSettings.folder }, { "name", d.exportSettings.name }, { "range", d.exportSettings.range } };
 	return j;
@@ -678,6 +706,9 @@ bool loadProject(const std::string& path, ProjectData& d, std::string& error) {
 				if (gj.contains("timeline")) out.general.timeline = timelineFromJson(gj["timeline"]);
 				if (gj.contains("animation")) out.general.animation = animationFromJson(gj["animation"]);
 				out.general.background = colorFromJson(gj.value("background", ofJson()), out.general.background);
+				out.general.equirect = gj.value("equirect", out.general.equirect);
+				out.general.sphereResolution = std::clamp(gj.value("sphereResolution", out.general.sphereResolution), 0,
+					int(sphereResolutions().size()) - 1);
 				if (gj.contains("layers") && gj["layers"].is_array()) {
 					std::set<uint32_t> ids;
 					for (const auto& lj : gj["layers"]) {

@@ -2,6 +2,7 @@
 
 #include "ofMain.h"
 #include "core/Layer.h"
+#include "core/Sphere.h"
 #include "core/anim/Animation.h"
 #include "core/nodes/NodeGraph.h"
 #include "modules/fluid/FluidSim.h"
@@ -25,6 +26,9 @@ struct Composition {
 	std::vector<FluidParams> fluids { FluidParams() }; // al menos uno
 	std::vector<Emitter> emitters = defaultEmitters();
 	ofFloatColor background = ofFloatColor(0.043f, 0.035f, 0.024f); // Fondo (nodo Salida)
+	// Cómo va en la esfera (formato 9): lo usa el nodo Salida equirectangular, y la composición general cuando es
+	// equirectangular. Se guarda aunque la Salida sea la normal, para no perderlo al cambiar de una a otra.
+	SphereSettings sphere;
 	uint32_t seed = 1;     // variación: el aleatorio de las gotas y de los nodos
 	NodeGraph graph;
 	Timeline timeline;
@@ -43,6 +47,9 @@ struct GeneralComp {
 	Timeline timeline;
 	Animation animation;          // opacidad de las capas: "layer.<id>.opacity"
 	ofFloatColor background = ofFloatColor(0.0f, 0.0f, 0.0f);
+	// Proyección (formato 9): equirectangular pone cada capa en la esfera con los ajustes de esfera de su composición.
+	bool equirect = false;
+	int sphereResolution = 2;     // sphereResolutions()
 
 	Layer* layer(uint32_t id);
 	const Layer* layer(uint32_t id) const;

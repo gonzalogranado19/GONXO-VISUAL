@@ -2,6 +2,7 @@
 
 // Lo que comparten ofApp.cpp, ofAppPanels.cpp y ofAppProject.cpp.
 
+#include "ofMain.h"
 #include "core/WinFiles.h"
 #include "core/anim/AnimUi.h"
 #include "core/nodes/NodeGraph.h"
@@ -50,6 +51,22 @@ inline std::string safeName(std::string s) {
 	while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
 	while (!s.empty() && s.front() == ' ') s.erase(s.begin());
 	return s.empty() ? std::string("gonxo") : s;
+}
+
+// Prepara una imagen de la tarjeta gráfica de ese tamaño (solo la vuelve a crear si cambia).
+inline void ensureFbo(ofFbo& fbo, int w, int h, int format = GL_RGBA) {
+	if (fbo.isAllocated() && int(fbo.getWidth()) == w && int(fbo.getHeight()) == h
+		&& fbo.getTexture().getTextureData().glInternalFormat == format) {
+		return;
+	}
+	ofFboSettings s;
+	s.width = w;
+	s.height = h;
+	s.internalformat = format;
+	s.textureTarget = GL_TEXTURE_2D;
+	s.useDepth = false;
+	s.numSamples = 0;
+	fbo.allocate(s);
 }
 
 inline bool sameValue(const gv::NodeValue& a, const gv::NodeValue& b) {

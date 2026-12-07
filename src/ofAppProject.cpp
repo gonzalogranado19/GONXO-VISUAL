@@ -293,10 +293,16 @@ void ofApp::startExport(bool sequence) {
 	if (job.active) return;
 	GLint maxSize = 0;
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
-	if (project.outputWidth > maxSize || project.outputHeight > maxSize) {
-		setStatus("La tarjeta gráfica no admite " + ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight)
-			+ " (máximo " + ofToString(maxSize) + ")", true);
-		return;
+	// Con Salida equirectangular sale la imagen 2:1 de su Resolución (la composición plana se pinta antes al tamaño
+	// de la salida del proyecto).
+	const bool equirect = equirectOutput();
+	const glm::ivec2 outSize = equirect ? equirectSize() : glm::ivec2(project.outputWidth, project.outputHeight);
+	for (const glm::ivec2& s : { outSize, glm::ivec2(project.outputWidth, project.outputHeight) }) {
+		if (s.x > maxSize || s.y > maxSize) {
+			setStatus("La tarjeta gráfica no admite " + ofToString(s.x) + " x " + ofToString(s.y) + " (máximo " + ofToString(maxSize)
+				+ ")" + (equirect ? ". Elige una Resolución menor en la Salida equirectangular." : ""), true);
+			return;
+		}
 	}
 	const std::string folder = exportFolder();
 	if (!gv::ensureFolder(folder)) {
@@ -323,14 +329,9 @@ void ofApp::startExport(bool sequence) {
 	job.saved = job.failed = 0;
 	job.pending.clear();
 	job.maxPending = size_t(std::clamp(int(std::thread::hardware_concurrency()) - 1, 1, 4));
-	ofFboSettings s;
-	s.width = project.outputWidth;
-	s.height = project.outputHeight;
-	s.internalformat = GL_RGBA;
-	s.textureTarget = GL_TEXTURE_2D;
-	s.useDepth = false;
-	s.numSamples = 0;
-	job.fbo.allocate(s);
+	ensureFbo(job.fbo, outSize.x, outSize.y, GL_RGBA);
+	job.equirect = equirect;
+	if (equirect) ensureFbo(job.flat, project.outputWidth, project.outputHeight, GL_RGBA16F);
 	if (openedComp() && drive.root < 0) setStatus("Aviso: la Salida no tiene imagen conectada (panel Nodos); las imágenes salen con el fondo", true);
 	if (!openedComp() && project.general.layers.empty()) setStatus("Aviso: la composición general no tiene capas; las imágenes salen con el fondo", true);
 	// El guardado de imágenes se prepara aquí, antes de comprimir en paralelo.
@@ -349,7 +350,8 @@ void ofApp::startExport(bool sequence) {
 	job.active = true;
 	if (sequence) {
 		setStatus("Exportando " + openName() + ": " + ofToString(job.last - job.first + 1) + " fotogramas (" + ofToString(job.first)
-			+ " a " + ofToString(job.last) + ") en " + folder);
+			+ " a " + ofToString(job.last) + ") de " + ofToString(outSize.x) + " x " + ofToString(outSize.y)
+			+ (equirect ? " (equirectangular)" : "") + " en " + folder);
 	}
 }
 
@@ -377,7 +379,9 @@ void ofApp::exportStep() {
 			glFinish();
 		} else {
 			if (job.pending.size() >= job.maxPending) break; // esperar a que se guarde alguna
-			renderFrame(job.fbo, exportCompositor, job.next, glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
+			const glm::vec4 all(0.0f, 0.0f, 1.0f, 1.0f);
+			if (job.equirect) renderEquirect(job.fbo, exportCompositor, exportFlatCompositor, job.flat, job.next, all);
+			else renderFrame(job.fbo, exportCompositor, job.next, all);
 			ofPixels px;
 			job.fbo.readToPixels(px);
 			const std::string file = frameFile(job.folder, job.name, job.next);
@@ -406,7 +410,9 @@ void ofApp::finishExport() {
 	job.pending.clear();
 	job.active = false;
 	job.fbo.clear();
+	job.flat.clear();
 	exportCompositor.release(); // a 6K ocupa mucho en la tarjeta
+	exportFlatCompositor.release();
 	const float secs = float(ofGetElapsedTimeMillis() - job.startMs) / 1000.0f;
 	if (job.failed > 0) {
 		setStatus("No se pudieron guardar " + ofToString(job.failed) + " imágenes en " + job.folder

@@ -113,6 +113,9 @@ struct FluidParams {
 	float gravityAngle = 270.0f; // grados (270 = abajo)
 	float gravity = 80.0f;       // fuerza
 	bool closedWalls = false;
+	// Unir bordes (formato 9): el borde izquierdo y el derecho son el mismo, como al envolver una esfera. Lo que
+	// sale por un lado entra por el otro; las gotas y las estelas cruzan sin corte.
+	bool wrapX = false;
 
 	// Superficie (estilos de líquido)
 	float shine = 1.2f;
@@ -212,6 +215,9 @@ private:
 	};
 
 	bool buildShaders();
+	// Unir bordes: las texturas se repiten en horizontal (lo que sale por la derecha entra por la izquierda).
+	void setWrap(bool on);
+	glm::vec2 wrapPos(glm::vec2 p) const;   // con los bordes unidos, x vuelve a 0..1
 	void allocate(ofFbo& f, int w, int h);
 	void clear(ofFbo& f);
 	void pass(ofShader& sh, ofFbo& target, const std::function<void(ofShader&)>& uniforms);
@@ -248,6 +254,7 @@ private:
 	int simW = 0, simH = 0, dyeW = 0, dyeH = 0;
 	bool ready = false;
 	bool shadersBuilt = false;
+	bool wrapped = false;         // las texturas están en modo Unir bordes
 	std::string error;
 
 	uint32_t baseSeed = 1;

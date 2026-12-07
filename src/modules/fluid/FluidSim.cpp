@@ -38,12 +38,13 @@ const char* kHead = "#version 330\nin vec2 vUv; in vec2 vL; in vec2 vR; in vec2 
 // Mancha gaussiana: suma color (replace = 0) o lleva el valor hacia color (replace = 1, chorro constante).
 // A lo largo del segmento point-point2 (chorro de un emisor línea); con point2 = point es una mancha redonda.
 // strength multiplica la mancha (1 = normal; el Arrastre de la Cometa lleva el líquido solo en parte).
+// wrapX = 1 (Unir bordes): las distancias en horizontal van por el lado más corto, cruzando el borde.
 const char* kSplat = R"(
 uniform sampler2D uT; uniform float aspect; uniform float radius; uniform vec4 color; uniform vec2 point; uniform vec2 point2;
-uniform float replace; uniform float strength;
+uniform float replace; uniform float strength; uniform float wrapX;
 void main(){
-	vec2 ab = point2 - point; ab.x *= aspect;
-	vec2 p = vUv - point; p.x *= aspect;
+	vec2 ab = point2 - point; ab.x -= wrapX * floor(ab.x + 0.5); ab.x *= aspect;
+	vec2 p = vUv - point; p.x -= wrapX * floor(p.x + 0.5); p.x *= aspect;
 	p -= ab * clamp(dot(p, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
 	float w = exp(-dot(p, p) / radius) * strength;
 	vec4 s = texture(uT, vUv);
@@ -53,13 +54,13 @@ void main(){
 // Bolas de las Cometas, hasta 16, encima de la tinta. Cada una es una cúpula (más tinta en el centro que en el
 // borde): así el estilo le da volumen, reflejos y relieve como a una gota, y en Tinta luminosa brilla más en el centro.
 const char* kBall = R"(
-uniform sampler2D uT; uniform float aspect; uniform int count;
+uniform sampler2D uT; uniform float aspect; uniform int count; uniform float wrapX;
 uniform vec2 pos[16]; uniform float rad[16]; uniform vec4 col[16];
 void main(){
 	vec4 s = texture(uT, vUv);
 	for (int i = 0; i < 16; ++i) {
 		if (i >= count) break;
-		vec2 p = vUv - pos[i]; p.x *= aspect;
+		vec2 p = vUv - pos[i]; p.x -= wrapX * floor(p.x + 0.5); p.x *= aspect;
 		float q = length(p) / max(rad[i], 1e-5);
 		float h = sqrt(clamp(1.0 - q * q, 0.0, 1.0));
 		s = s * (1.0 - h) + col[i] * h;
@@ -71,12 +72,14 @@ const char* kAdvect = R"(
 uniform sampler2D uV; uniform sampler2D uS; uniform vec2 vTexel; uniform float dt; uniform float diss;
 void main(){ vec2 c = vUv - dt * texture(uV, vUv).xy * vTexel; fragColor = texture(uS, c) / (1.0 + diss * dt); })";
 
+// Bordes: el líquido rebota (con Unir bordes, a izquierda y derecha no hay borde: sigue por el otro lado).
 const char* kDivergence = R"(
-uniform sampler2D uV;
+uniform sampler2D uV; uniform float wrapX;
 void main(){
 	float L = texture(uV, vL).x, R = texture(uV, vR).x, T = texture(uV, vT).y, B = texture(uV, vB).y;
 	vec2 C = texture(uV, vUv).xy;
-	if (vL.x < 0.0) L = -C.x; if (vR.x > 1.0) R = -C.x; if (vT.y > 1.0) T = -C.y; if (vB.y < 0.0) B = -C.y;
+	if (wrapX < 0.5) { if (vL.x < 0.0) L = -C.x; if (vR.x > 1.0) R = -C.x; }
+	if (vT.y > 1.0) T = -C.y; if (vB.y < 0.0) B = -C.y;
 	fragColor = vec4(0.5 * (R - L + T - B), 0.0, 0.0, 1.0);
 })";
 
@@ -585,6 +588,7 @@ bool FluidSim::setup(int outW, int outH, int quality) {
 		glowLevels.emplace_back();
 		allocate(glowLevels.back(), w, h);
 	}
+	wrapped = false; // las texturas nuevas no repiten
 	ready = true;
 	ofLogNotice("FluidSim") << "simulación " << simW << "x" << simH << ", tinta " << dyeW << "x" << dyeH;
 	return true;
@@ -597,6 +601,21 @@ void FluidSim::reset(uint32_t seed) {
 	states.clear();
 	if (!ready) return;
 	for (ofFbo* f : { &vel.a, &vel.b, &pres.a, &pres.b, &divergence, &curlTex, &dye.a, &dye.b }) clear(*f);
+}
+
+void FluidSim::setWrap(bool on) {
+	if (!ready || on == wrapped) return;
+	wrapped = on;
+	const GLint h = on ? GL_REPEAT : GL_CLAMP_TO_EDGE;
+	for (ofFbo* f : { &vel.a, &vel.b, &pres.a, &pres.b, &divergence, &curlTex, &dye.a, &dye.b, &look }) {
+		f->getTexture().setTextureWrap(h, GL_CLAMP_TO_EDGE);
+	}
+	for (auto& f : glowLevels) f.getTexture().setTextureWrap(h, GL_CLAMP_TO_EDGE);
+}
+
+glm::vec2 FluidSim::wrapPos(glm::vec2 p) const {
+	if (wrapped) p.x -= std::floor(p.x);
+	return p;
 }
 
 void FluidSim::pass(ofShader& sh, ofFbo& target, const std::function<void(ofShader&)>& uniforms) {
@@ -632,6 +651,7 @@ void FluidSim::splatField(Pair& field, glm::vec2 a, glm::vec2 b, const glm::vec4
 		s.setUniform2f("point2", b.x, b.y);
 		s.setUniform1f("replace", replace);
 		s.setUniform1f("strength", strength);
+		s.setUniform1f("wrapX", wrapped ? 1.0f : 0.0f);
 	});
 	field.swap();
 }
@@ -739,8 +759,14 @@ void FluidSim::emitStream(const Emitter& e, EmitterState& st, float dt) {
 		a = e.a + glm::vec2(perp.x * off / aspect, perp.y * off);
 		b = a;
 	}
-	a = glm::clamp(a, glm::vec2(0.002f), glm::vec2(0.998f));
-	b = glm::clamp(b, glm::vec2(0.002f), glm::vec2(0.998f));
+	if (wrapped) {
+		// Con los bordes unidos, la x sigue por el otro lado (la mancha cruza el borde sola).
+		a.y = glm::clamp(a.y, 0.002f, 0.998f);
+		b.y = glm::clamp(b.y, 0.002f, 0.998f);
+	} else {
+		a = glm::clamp(a, glm::vec2(0.002f), glm::vec2(0.998f));
+		b = glm::clamp(b, glm::vec2(0.002f), glm::vec2(0.998f));
+	}
 
 	// La dirección se mece suavemente dentro de la Apertura (sin saltos, igual a cualquier fps).
 	const float u = simTime - st.streamStart;
@@ -773,7 +799,8 @@ void FluidSim::emitComet(const Emitter& e, EmitterState& st, float dt) {
 	const glm::vec2 prev = hadPrev ? st.cometPos : pos;
 	st.cometPos = pos;
 	st.cometStep = stepCount;
-	const glm::vec2 move = pos - prev;
+	glm::vec2 move = pos - prev;
+	if (wrapped) move.x -= std::floor(move.x + 0.5f); // con los bordes unidos, por el lado más corto
 	const float dist = glm::length(glm::vec2(move.x * aspect, move.y)); // en altos de imagen
 	// Un salto (keyframe Mantener, o el emisor llevado a otro sitio de golpe) no deja raya ni empuja.
 	if (dist > 0.25f || dt <= 0.0f) {
@@ -844,6 +871,7 @@ glm::vec2 FluidSim::spawnPos(const Emitter& e, EmitterState& st) {
 		const float ang = st.rnd() * float(TWO_PI), r = std::sqrt(st.rnd()) * zone * 0.5f;
 		pos += glm::vec2(std::cos(ang), std::sin(ang)) * r;
 	}
+	if (wrapped) return { pos.x - std::floor(pos.x), glm::clamp(pos.y, 0.002f, 0.998f) };
 	return glm::clamp(pos, glm::vec2(0.002f), glm::vec2(0.998f));
 }
 
@@ -896,6 +924,7 @@ void FluidSim::advanceShot(EmitterState& st, float dt) {
 	// La fuente avanza algo más despacio que el chorro: la cabeza del cometa va cargada de tinta.
 	// La velocidad va en celdas de simulación por segundo; se pasa a fracción de la imagen.
 	st.shotPos += st.shotDir * st.shotPush * 0.85f * step * glm::vec2(1.0f / simW, 1.0f / simH);
+	st.shotPos = wrapPos(st.shotPos); // con los bordes unidos sigue por el otro lado
 	if (st.shotPos.x < 0.0f || st.shotPos.x > 1.0f || st.shotPos.y < 0.0f || st.shotPos.y > 1.0f) st.shotLeft = 0.0f;
 }
 
@@ -907,6 +936,7 @@ void FluidSim::update(float dt, const FluidParams& p, const std::vector<Emitter>
 	const GLboolean blend = glIsEnabled(GL_BLEND);
 	glDisable(GL_BLEND);
 
+	setWrap(p.wrapX);
 	simTime += dt;
 	++stepCount;
 	emit(dt, emitters);
@@ -936,6 +966,7 @@ void FluidSim::update(float dt, const FluidParams& p, const std::vector<Emitter>
 	pass(shDiv, divergence, [&](ofShader& s) {
 		s.setUniformTexture("uV", vel.read().getTexture(), 0);
 		s.setUniform2f("texel", st);
+		s.setUniform1f("wrapX", wrapped ? 1.0f : 0.0f);
 	});
 	pass(shScale, pres.write(), [&](ofShader& s) {
 		s.setUniformTexture("uT", pres.read().getTexture(), 0);
@@ -978,7 +1009,10 @@ void FluidSim::update(float dt, const FluidParams& p, const std::vector<Emitter>
 	pass(shEdge, dye.write(), [&](ofShader& s) {
 		s.setUniformTexture("uT", dye.read().getTexture(), 0);
 		s.setUniform2f("texel", dt2);
-		s.setUniform4f("ex", p.closedWalls ? glm::vec4(0.0f) : exitsFor(g));
+		// Con los bordes unidos, por los lados no se sale: se sigue por el otro.
+		glm::vec4 ex = p.closedWalls ? glm::vec4(0.0f) : exitsFor(g);
+		if (wrapped) ex.x = ex.y = 0.0f;
+		s.setUniform4f("ex", ex);
 		s.setUniform1f("w", 0.07f);
 	});
 	dye.swap();
@@ -999,6 +1033,7 @@ void FluidSim::render(ofFbo& target, const FluidParams& p, const glm::vec4& view
 	glGetIntegerv(GL_BLEND_DST_ALPHA, &blendFunc[3]);
 	const GLboolean blend = glIsEnabled(GL_BLEND);
 	glDisable(GL_BLEND);
+	setWrap(p.wrapX);
 
 	// Las bolas de las Cometas, encima de la tinta: toman la textura del estilo y su resplandor.
 	shownDye = emitters && drawBalls(*emitters) ? &dye.write() : &dye.read();
@@ -1043,6 +1078,7 @@ bool FluidSim::drawBalls(const std::vector<Emitter>& emitters) {
 		s.setUniformTexture("uT", dye.read().getTexture(), 0);
 		s.setUniform2f("texel", 1.0f / dyeW, 1.0f / dyeH);
 		s.setUniform1f("aspect", aspect);
+		s.setUniform1f("wrapX", wrapped ? 1.0f : 0.0f);
 		s.setUniform1i("count", n);
 		s.setUniform2fv("pos", pos, n);
 		s.setUniform1fv("rad", rad, n);

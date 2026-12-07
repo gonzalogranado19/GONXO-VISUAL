@@ -22,5 +22,8 @@ constexpr const char* kVersion = "0.8.0";
 // 8 = Cometa (emisor "mode" 4 con "ballAmount", "drag", "trailAmount", "trailWidth", "trailMinSpeed",
 //     "trailMaxSpeed" y "color2"; "colorMode" 3 = Según velocidad). Sin esos campos, los valores por defecto: los
 //     proyectos anteriores se abren igual, sin convertir nada.
-constexpr int kProjectFormat = 8;
+// 9 = Salida equirectangular (nodo "outputEquirect" en lugar de "output"; "sphere" en cada composición con la
+//     forma y los ajustes de la esfera; "equirect" y "sphereResolution" en la general; "wrapX" en los Fluidos).
+//     Sin ellos, los valores por defecto: los proyectos anteriores se abren igual, sin convertir nada.
+constexpr int kProjectFormat = 9;
 }

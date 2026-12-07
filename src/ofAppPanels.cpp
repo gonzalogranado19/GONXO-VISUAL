@@ -122,6 +122,10 @@ void ofApp::drawCompProperties(gv::Composition& c, bool& changed) {
 		changed |= ImGui::Checkbox("Paredes cerradas", &f.closedWalls);
 		help("El líquido no sale de la imagen: choca, resbala por los bordes y se desvanece poco a poco. "
 			"Así el color se acumula en el marco, bueno para el ambilight.");
+		changed |= ImGui::Checkbox("Unir bordes", &f.wrapX);
+		help("El borde izquierdo y el derecho son el mismo: lo que sale por un lado entra por el otro, sin costura. "
+			"Para la Salida equirectangular con la forma Envolver 360°, que da la vuelta entera a la esfera y junta "
+			"los dos bordes detrás. Con Paredes cerradas, solo quedan las de arriba y abajo.");
 	}
 
 	if (ImGui::CollapsingHeader(fluidHeader("Movimiento", c, f, "movimiento").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -154,10 +158,38 @@ void ofApp::drawCompProperties(gv::Composition& c, bool& changed) {
 		if (ImGui::IsItemDeactivated() && c.name.empty()) c.name = project.freeCompName();
 		help("Nombre de la composición (panel Proyecto y capas de la composición general).");
 		changed |= gv::backgroundWidget(c, drive);
+		// Salida normal o equirectangular: los dos nodos de «Opciones de salida» (panel Nodos).
+		{
+			const bool eq = gv::compEquirect(c);
+			int kind = eq ? 1 : 0;
+			const char* kinds[] = { "Normal", "Equirectangular" };
+			if (ImGui::Combo("Salida##tipo", &kind, kinds, 2) && (kind == 1) != eq) {
+				const uint32_t id = c.id;
+				const bool want = kind == 1;
+				later([this, id, want] {
+					gv::Composition* cc = project.comp(id);
+					if (!cc) return;
+					const gv::Node* out = gv::findOutput(cc->graph);
+					std::string msg;
+					gv::switchOutput(*cc, want, out ? out->pos : glm::vec2(600.0f, 0.0f), msg);
+					markChanged();
+					if (!msg.empty()) setStatus(msg);
+				});
+			}
+			help("Normal: la imagen plana, a la resolución de la Salida del proyecto.\n"
+				"Equirectangular: la composición puesta en una esfera; se exporta la imagen 2:1 que usan las pantallas "
+				"esféricas, los vídeos 360° y las cúpulas. En el visor, «Vista» la enseña en 3D.\n"
+				"Es el nodo de la sección «Opciones de salida» del menú Añadir del panel Nodos.");
+		}
 		if (ImGui::Button("Nueva variación")) newVariation();
 		tooltip("Cambia la semilla: las gotas y los disparos salen distintos (la animación no cambia).");
 		ImGui::SameLine();
 		ImGui::TextDisabled("Variación #%u", c.seed);
+	}
+
+	if (gv::compEquirect(c) && ImGui::CollapsingHeader("Salida equirectangular", ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		changed |= gv::sphereWidgets(c, drive);
 	}
 }
 
@@ -270,6 +302,31 @@ void ofApp::drawGeneralProperties(bool& changed) {
 		changed |= gv::colorEdit("Fondo##general", g.background);
 		help("Color detrás de todas las capas. Las composiciones no ponen su propio Fondo cuando son capas: "
 			"fuera del líquido se ve lo de debajo.");
+		int proj = g.equirect ? 1 : 0;
+		const char* projs[] = { "Plana", "Equirectangular" };
+		if (ImGui::Combo("Proyección", &proj, projs, 2) && (proj == 1) != g.equirect) {
+			g.equirect = proj == 1;
+			changed = true;
+			if (g.equirect) setStatus("Composición general equirectangular: en el visor, «Vista» cambia entre Plano, Equirectangular y Esfera.");
+		}
+		help("Plana: las capas tal cual, a la resolución de la Salida del proyecto.\n"
+			"Equirectangular: cada capa se pone en la esfera con la forma de la Salida equirectangular de su composición "
+			"(Envolver 360° si nunca la ha tenido) y se exporta la imagen 2:1.");
+		if (g.equirect) {
+			const auto names = gv::sphereResolutionNames();
+			int res = std::clamp(g.sphereResolution, 0, int(names.size()) - 1);
+			if (ImGui::BeginCombo("Resolución##general", names[res].c_str())) {
+				for (int i = 0; i < int(names.size()); ++i) {
+					if (ImGui::Selectable(names[i].c_str(), i == res) && i != g.sphereResolution) {
+						g.sphereResolution = i;
+						changed = true;
+					}
+				}
+				ImGui::EndCombo();
+			}
+			help("Tamaño de la imagen equirectangular que se exporta (siempre el doble de ancha que de alta). "
+				"Pregunta al técnico de la pantalla cuál usa su servidor de vídeo.");
+		}
 		ImGui::TextDisabled("%d %s · la primera de la lista es la de arriba", int(g.layers.size()), g.layers.size() == 1 ? "capa" : "capas");
 	}
 }
@@ -301,6 +358,12 @@ void ofApp::drawCommonSections(bool& changed) {
 		}
 		ImGui::EndDisabled();
 		help("La misma para todas las composiciones del proyecto.");
+		if (equirectOutput()) {
+			const glm::ivec2 eq = equirectSize();
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextDisabled("Con Salida equirectangular: esta es la composición plana; se exporta %d x %d.", eq.x, eq.y);
+			ImGui::PopTextWrapPos();
+		}
 	}
 
 	if (ImGui::CollapsingHeader("Exportar", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -356,8 +419,11 @@ void ofApp::drawExportSection() {
 	const int last = x.range == 0 ? t.workEnd : t.lastFrame();
 	const int n = last - first + 1;
 	const std::string name = safeName(x.name);
-	ImGui::TextDisabled("%d imágenes · %.2f s a %d fps · %d x %d", n, n / float(std::max(t.fps, 1)), t.fps,
-		project.outputWidth, project.outputHeight);
+	const glm::ivec2 size = equirectOutput() ? equirectSize() : glm::ivec2(project.outputWidth, project.outputHeight);
+	ImGui::PushTextWrapPos(0.0f);
+	ImGui::TextDisabled("%d imágenes · %.2f s a %d fps · %d x %d%s", n, n / float(std::max(t.fps, 1)), t.fps, size.x, size.y,
+		equirectOutput() ? " (equirectangular)" : "");
+	ImGui::PopTextWrapPos();
 	ImGui::TextDisabled("%s_%04d.png ... %s_%04d.png", name.c_str(), first, name.c_str(), last);
 
 	if (ImGui::Button("Exportar secuencia PNG", ImVec2(-FLT_MIN, 0))) startExport(true);

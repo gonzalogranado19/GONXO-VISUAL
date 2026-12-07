@@ -18,9 +18,22 @@ class EmitterEditor;
 //   Fluido  (uno por Fluido de la composición): su simulación. Entrada «Emisores» y una por parámetro. Salida «Imagen».
 //   Emisor  (uno por emisor del visor): sus parámetros. Salida «Emisor», que se conecta a Fluido › Emisores.
 //   Mezclar imágenes: junta dos imágenes (Fondo y Encima) con un modo de fusión, como el nodo Mix de Blender.
-//   Salida  (una): lo que se ve en el visor y lo que se exporta, con el Fondo de la composición.
+//   Salida  o  Salida equirectangular (una de las dos, sección «Opciones de salida»): lo que se ve en el visor y lo
+//   que se exporta, con el Fondo de la composición. La equirectangular pone la imagen en una esfera (core/Sphere.h).
 // Los valores sin cable son los de la composición (los mismos que el panel Propiedades), no del nodo.
 std::vector<NodeType> fluidNodeTypes();
+
+// La Salida de una composición: el nodo "output" o el "outputEquirect" (solo hay uno). nullptr si no hay.
+bool isOutputType(const std::string& type);
+const Node* findOutput(const NodeGraph& g);
+Node* findOutput(NodeGraph& g);
+bool compEquirect(const Composition& c);   // su Salida es la equirectangular
+// Cambia la Salida por la normal o por la equirectangular, en pos, con sus cables. Devuelve el id del nodo (si ya
+// era de ese tipo, el de siempre).
+int setOutputKind(Composition& c, bool equirect, glm::vec2 pos);
+// Lo mismo desde el menú Añadir o Propiedades: además, al pasar a la equirectangular con Envolver 360° une los
+// bordes de los Fluidos. message: aviso para la barra de estado (vacío si no cambió nada).
+int switchOutput(Composition& c, bool equirect, glm::vec2 pos, std::string& message);
 
 // Parámetros que se pueden mover con nodos.
 struct FluidParamDef {
@@ -32,8 +45,14 @@ struct EmitterParamDef {
 	float* (*number)(Emitter&) = nullptr;     // nullptr en Posición X / Y (mueven el centro del emisor)
 	ofFloatColor* (*color)(Emitter&) = nullptr;
 };
+struct SphereParamDef {
+	SocketDef socket;
+	float* (*number)(SphereSettings&) = nullptr;
+};
 const std::vector<FluidParamDef>& fluidParamDefs();
 const std::vector<EmitterParamDef>& emitterParamDefs();
+const std::vector<SphereParamDef>& sphereParamDefs();
+bool sphereParamUsed(const SphereSettings& s, const std::string& key); // según la Forma
 
 // Cada tipo de emisor usa unos parámetros y los llama a su manera (Empuje o Fuerza, Gotas por segundo o
 // Caudal...). label: "" = el nombre de siempre. shortForm: versión corta, para los nodos.
@@ -67,6 +86,9 @@ struct CompDrive {
 	std::map<uint32_t, std::vector<uint32_t>> emitterFluids; // a qué Fluidos va cada emisor (por semilla)
 	ofFloatColor background;
 	bool backgroundDriven = false;
+	bool equirect = false;                  // la Salida es la equirectangular
+	SphereSettings sphere;                  // cómo va en la esfera ahora (animación y cables)
+	std::set<std::string> sphereDriven;     // ajustes de la esfera que mueve un cable
 	std::vector<ImageOp> ops;
 	int root = -1;                          // lo que llega a la Salida (-1 = nada: se ve el fondo)
 
@@ -98,12 +120,16 @@ std::vector<uint32_t> emitterTargets(const Composition& c, uint32_t seed);
 // Controles del panel Propiedades: morados y bloqueados si los mueve un nodo, con su rombo de keyframe.
 bool fluidParamWidget(const char* key, FluidParams& f, const CompDrive& d);
 bool backgroundWidget(Composition& c, const CompDrive& d);
+// Ajustes de la Salida equirectangular (Forma, los de esa forma y la Resolución).
+bool sphereWidgets(Composition& c, const CompDrive& d);
 
 // Animación (línea de tiempo). Cada parámetro animable tiene una ruta, dentro de su composición:
 //   "fluid.<id>.<clave>"        parámetros de un Fluido
 //   "emitter.<semilla>.<clave>" parámetros de un emisor
 //   "output.background"         el Fondo (nodo Salida)
+//   "sphere.<clave>"            los ajustes de la esfera (Salida equirectangular)
 std::string fluidPath(uint32_t fluid, const std::string& key);
+std::string spherePath(const std::string& key);
 std::string emitterPath(uint32_t seed, const std::string& key);
 std::string outputPath(const std::string& key);
 // Semilla del emisor de una ruta "emitter.N...". false si no es de un emisor.

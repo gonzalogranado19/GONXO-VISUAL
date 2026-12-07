@@ -331,6 +331,42 @@ void ofApp::renderFrame(ofFbo& target, gv::Compositor& comp, int f, const glm::v
 	comp.endStack(target, g.background);
 }
 
+bool ofApp::equirectOutput() const {
+	if (openComp == 0) return project.general.equirect;
+	const gv::Composition* c = project.comp(openComp);
+	return c && gv::compEquirect(*c);
+}
+
+glm::ivec2 ofApp::equirectSize() const {
+	if (openComp == 0) return gv::sphereSize(project.general.sphereResolution);
+	const gv::Composition* c = project.comp(openComp);
+	return gv::sphereSize(c ? c->sphere.resolution : 2);
+}
+
+void ofApp::renderEquirect(ofFbo& target, gv::Compositor& comp, gv::Compositor& flatComp, ofFbo& flat, int f, const glm::vec4& view) {
+	const glm::vec4 all(0.0f, 0.0f, 1.0f, 1.0f);
+	const float aspect = outputAspect();
+	if (const gv::Composition* c = openedComp()) {
+		const gv::CompDrive d = f == frame && &comp == &viewCompositor ? drive : gv::compDriveAt(*c, nodeTypes, f);
+		flatComp.renderComp(compPlayer(c->id), d, flat, all, true);
+		sphere.toEquirect(flat.getTexture(), d.sphere, aspect, target, view, &d.background);
+		return;
+	}
+	// Composición general: cada capa en la esfera con la forma de la Salida equirectangular de su composición.
+	gv::GeneralComp g = project.general;
+	gv::GeneralAnimHost host(g);
+	gv::applyAnimation(g.animation, host, f);
+	comp.beginStack(int(target.getWidth()), int(target.getHeight()));
+	for (const gv::Layer* l : activeLayers(g, f)) {
+		const gv::Composition* c = project.comp(l->comp);
+		const gv::CompDrive d = gv::compDriveAt(*c, nodeTypes, f - l->start);
+		flatComp.renderComp(layerPlayer(l->id), d, flat, all, false);
+		sphere.toEquirect(flat.getTexture(), d.sphere, aspect, comp.layerTarget(), view, nullptr);
+		comp.pushLayer(l->blend, l->opacity);
+	}
+	comp.endStack(target, g.background);
+}
+
 void ofApp::advanceFrame() {
 	const gv::Timeline& t = timeline();
 	if (frame >= t.workEnd) {
@@ -490,7 +526,27 @@ void ofApp::draw() {
 	// La imagen se pinta en la textura del visor antes de dibujar la interfaz (con lo editado ahora mismo).
 	if (!deferred.empty()) runDeferred();
 	evaluateNodes();
-	if (preview.isAllocated()) renderFrame(preview, viewCompositor, frame, previewView);
+	if (preview.isAllocated()) {
+		if (shownView == ViewFlat) {
+			renderFrame(preview, viewCompositor, frame, previewView);
+		} else {
+			// La composición plana para el visor, como mucho de 2048 de lado (la salida puede ser de 6K).
+			const float s = std::min(1.0f, 2048.0f / float(std::max(project.outputWidth, project.outputHeight)));
+			const int fw = std::max(16, int(std::lround(project.outputWidth * s)));
+			const int fh = std::max(16, int(std::lround(project.outputHeight * s)));
+			ensureFbo(viewFlat, fw, fh, GL_RGBA16F);
+			if (shownView == ViewEquirect) {
+				renderEquirect(preview, viewCompositor, viewFlatCompositor, viewFlat, frame, previewView);
+			} else {
+				// Esfera: la imagen equirectangular entera, con detalle según el tamaño del visor.
+				const int ew = std::clamp(int(std::lround(preview.getHeight() * 4.0f / 256.0f)) * 256, 1024, 4096);
+				ensureFbo(viewEq, ew, ew / 2, GL_RGBA);
+				renderEquirect(viewEq, viewCompositor, viewFlatCompositor, viewFlat, frame, glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
+				const float aspect = float(preview.getWidth()) / std::max(float(preview.getHeight()), 1.0f);
+				sphere.drawSphere(viewEq.getTexture(), preview, gv::SphereView::make(sphereCam, aspect), ofFloatColor(0.13f, 0.13f, 0.14f));
+			}
+		}
+	}
 	gui.draw();
 }
 
@@ -798,7 +854,7 @@ void ofApp::drawViewer() {
 	const float aspect = outputAspect();
 	ImGuiIO& io = ImGui::GetIO();
 	const float fbs = io.DisplayFramebufferScale.x > 0 ? io.DisplayFramebufferScale.x : 1.0f;
-	const float outW = float(project.outputWidth), outH = float(project.outputHeight);
+	const bool eqOut = equirectOutput();
 
 	// Cabecera del visor, como en Blender: composición, menú Añadir, zoom y, a la derecha, Overlays.
 	if (ImGui::BeginMenuBar()) {
@@ -827,12 +883,31 @@ void ofApp::drawViewer() {
 			}
 			ImGui::EndMenu();
 		}
-		// Zoom, como la lista de ampliación de After Effects.
+		// Salida equirectangular: plana, como imagen 2:1 o en la esfera.
+		if (eqOut) {
+			const char* views[] = { "Plano", "Equirectangular", "Esfera" };
+			ImGui::SetNextItemWidth(std::ceil(ImGui::CalcTextSize("Equirectangular").x + ImGui::GetFrameHeight()
+				+ ImGui::GetStyle().FramePadding.x * 2.0f));
+			if (ImGui::Combo("##vista", &viewMode, views, 3)) viewFit = true;
+			tooltip("Cómo se ve la Salida equirectangular en el visor:\n"
+				"Plano: la composición tal cual, como siempre.\n"
+				"Equirectangular: la imagen 2:1 que se exporta (la que entiende el servidor de la esfera).\n"
+				"Esfera: puesta en una esfera en 3D, como se verá. Botón central: girar · rueda: acercar · Inicio: volver.\n"
+				"Los emisores se mueven y se editan en las tres (clic, G, Mayús+A, X, I...).");
+			if (viewMode == ViewSphere) {
+				ImGui::MenuItem("Desde dentro", nullptr, &sphereCam.inside);
+				tooltip("Desde fuera: como una pantalla esférica vista desde la sala.\n"
+					"Desde dentro: como un vídeo 360° o una cúpula; se mira alrededor con el botón central.");
+			}
+		}
+		// Zoom, como la lista de ampliación de After Effects (en la Esfera, la rueda acerca la cámara).
 		char zoomLabel[32];
 		if (viewFit) std::snprintf(zoomLabel, sizeof(zoomLabel), "Ajustar");
 		else std::snprintf(zoomLabel, sizeof(zoomLabel), "%.0f %%", viewScale * fbs * 100.0f);
 		ImGui::SetNextItemWidth(std::floor(ImGui::GetFontSize() * 6.0f));
-		if (ImGui::BeginCombo("##zoom", zoomLabel)) {
+		if (eqOut && viewMode == ViewSphere) {
+			// sin zoom de imagen
+		} else if (ImGui::BeginCombo("##zoom", zoomLabel)) {
 			if (ImGui::Selectable("Ajustar", viewFit)) viewFit = true;
 			for (int pct : { 25, 50, 100, 200, 400 }) {
 				char item[16];
@@ -846,8 +921,10 @@ void ofApp::drawViewer() {
 			}
 			ImGui::EndCombo();
 		}
-		tooltip("Zoom del visor (100 % = un píxel de la salida por píxel de pantalla).\n"
-			"Rueda: acercar o alejar hacia el ratón · botón central: mover la imagen · Inicio: ajustar al panel");
+		if (!(eqOut && viewMode == ViewSphere)) {
+			tooltip("Zoom del visor (100 % = un píxel de la salida por píxel de pantalla).\n"
+				"Rueda: acercar o alejar hacia el ratón · botón central: mover la imagen · Inicio: ajustar al panel");
+		}
 		const char* ov = "Overlays";
 		const float w = ImGui::CalcTextSize(ov).x + ImGui::GetStyle().ItemSpacing.x * 2.0f;
 		ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - w - 8.0f));
@@ -856,6 +933,12 @@ void ofApp::drawViewer() {
 		ImGui::EndMenuBar();
 	}
 
+	// Lo que se ve: sin Salida equirectangular, siempre la imagen plana.
+	shownView = eqOut ? viewMode : ViewFlat;
+	const glm::ivec2 eqSize = equirectSize();
+	const float outW = shownView == ViewEquirect ? float(eqSize.x) : float(project.outputWidth);
+	const float outH = shownView == ViewEquirect ? float(eqSize.y) : float(project.outputHeight);
+
 	const ImVec2 avail = ImGui::GetContentRegionAvail();
 	const ImVec2 content = ImGui::GetCursorScreenPos();
 	const float fitScale = std::max(std::min(avail.x / outW, avail.y / outH), 1e-4f);
@@ -863,52 +946,85 @@ void ofApp::drawViewer() {
 	const ImVec2 mouse = io.MousePos;
 	const bool overContent = mouse.x >= content.x && mouse.y >= content.y && mouse.x < content.x + avail.x && mouse.y < content.y + avail.y;
 
-	// Rectángulo de la imagen entera en pantalla (con zoom puede salirse del panel).
+	// Rectángulo de la imagen entera en pantalla (con zoom puede salirse del panel). En la Esfera, el visor entero.
 	ImVec2 size, imageMin;
-	const auto layout = [&]() {
-		const float s = viewFit ? fitScale : viewScale;
-		size = ImVec2(std::max(std::floor(outW * s), 4.0f), std::max(std::floor(outH * s), 4.0f));
-		if (viewFit) {
-			imageMin = ImVec2(std::floor(content.x + (avail.x - size.x) * 0.5f), std::floor(content.y + (avail.y - size.y) * 0.5f));
-		} else {
-			imageMin = ImVec2(std::floor(content.x + avail.x * 0.5f - viewCenter.x * size.x),
-				std::floor(content.y + avail.y * 0.5f - viewCenter.y * size.y));
+	if (shownView == ViewSphere) {
+		imageMin = ImVec2(std::floor(content.x), std::floor(content.y));
+		size = ImVec2(std::max(std::floor(avail.x), 4.0f), std::max(std::floor(avail.y), 4.0f));
+		viewPanning = false;
+		// Rueda: acercar (desde fuera) o abrir y cerrar el campo de visión (desde dentro).
+		if (hovered && overContent && io.MouseWheel != 0.0f && !ImGui::IsAnyItemActive() && !emitters.busy()) {
+			if (sphereCam.inside) {
+				sphereCam.fov = std::clamp(sphereCam.fov * std::pow(0.9f, io.MouseWheel), 20.0f, 140.0f);
+			} else {
+				sphereCam.distance = std::clamp(1.0f + (sphereCam.distance - 1.0f) * std::pow(0.85f, io.MouseWheel), 1.15f, 12.0f);
+			}
 		}
-	};
-	// Pasa de «Ajustar» a un zoom fijo que se ve igual, para acercar o mover desde ahí.
-	const auto leaveFit = [&]() {
-		if (!viewFit) return;
-		viewScale = fitScale;
-		viewCenter = glm::vec2(0.5f);
-		viewFit = false;
+		// Botón central: girar alrededor de la esfera (desde fuera) o mirar alrededor (desde dentro). Lo que hay bajo
+		// el ratón lo sigue, como al arrastrar la esfera con la mano.
+		if (hovered && overContent && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) sphereOrbiting = true;
+		if (sphereOrbiting) {
+			if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+				sphereOrbiting = false;
+			} else {
+				const float k = sphereCam.inside ? sphereCam.fov / std::max(size.y, 50.0f) : 0.3f;
+				sphereCam.yaw = std::fmod(sphereCam.yaw + (sphereCam.inside ? 1.0f : -1.0f) * io.MouseDelta.x * k, 360.0f);
+				sphereCam.pitch = std::clamp(sphereCam.pitch + io.MouseDelta.y * k, -89.0f, 89.0f);
+			}
+			ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+		}
+		if (hovered && !io.WantTextInput && ImGui::IsKeyChordPressed(ImGuiKey_Home)) {
+			const bool inside = sphereCam.inside;
+			sphereCam = gv::SphereCamera();
+			sphereCam.inside = inside;
+		}
+	} else {
+		sphereOrbiting = false;
+		const auto layout = [&]() {
+			const float s = viewFit ? fitScale : viewScale;
+			size = ImVec2(std::max(std::floor(outW * s), 4.0f), std::max(std::floor(outH * s), 4.0f));
+			if (viewFit) {
+				imageMin = ImVec2(std::floor(content.x + (avail.x - size.x) * 0.5f), std::floor(content.y + (avail.y - size.y) * 0.5f));
+			} else {
+				imageMin = ImVec2(std::floor(content.x + avail.x * 0.5f - viewCenter.x * size.x),
+					std::floor(content.y + avail.y * 0.5f - viewCenter.y * size.y));
+			}
+		};
+		// Pasa de «Ajustar» a un zoom fijo que se ve igual, para acercar o mover desde ahí.
+		const auto leaveFit = [&]() {
+			if (!viewFit) return;
+			viewScale = fitScale;
+			viewCenter = glm::vec2(0.5f);
+			viewFit = false;
+			layout();
+		};
 		layout();
-	};
-	layout();
 
-	// Rueda: zoom hacia el ratón (el punto de la imagen bajo el ratón se queda quieto).
-	if (hovered && overContent && io.MouseWheel != 0.0f && !ImGui::IsAnyItemActive() && !emitters.busy()) {
-		leaveFit();
-		const glm::vec2 q((mouse.x - imageMin.x) / size.x, (mouse.y - imageMin.y) / size.y);
-		const float s = std::clamp(viewScale * std::pow(1.25f, io.MouseWheel), 0.01f, 32.0f / fbs);
-		const glm::vec2 newSize(outW * s, outH * s);
-		const glm::vec2 newMin(mouse.x - q.x * newSize.x, mouse.y - q.y * newSize.y);
-		viewCenter = (glm::vec2(content.x + avail.x * 0.5f, content.y + avail.y * 0.5f) - newMin) / newSize;
-		viewScale = s;
-	}
-	// Botón central: mover la imagen.
-	if (hovered && overContent && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) viewPanning = true;
-	if (viewPanning) {
-		if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
-			viewPanning = false;
-		} else if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) {
+		// Rueda: zoom hacia el ratón (el punto de la imagen bajo el ratón se queda quieto).
+		if (hovered && overContent && io.MouseWheel != 0.0f && !ImGui::IsAnyItemActive() && !emitters.busy()) {
 			leaveFit();
-			viewCenter -= glm::vec2(io.MouseDelta.x / size.x, io.MouseDelta.y / size.y);
+			const glm::vec2 q((mouse.x - imageMin.x) / size.x, (mouse.y - imageMin.y) / size.y);
+			const float s = std::clamp(viewScale * std::pow(1.25f, io.MouseWheel), 0.01f, 32.0f / fbs);
+			const glm::vec2 newSize(outW * s, outH * s);
+			const glm::vec2 newMin(mouse.x - q.x * newSize.x, mouse.y - q.y * newSize.y);
+			viewCenter = (glm::vec2(content.x + avail.x * 0.5f, content.y + avail.y * 0.5f) - newMin) / newSize;
+			viewScale = s;
 		}
-		ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+		// Botón central: mover la imagen.
+		if (hovered && overContent && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) viewPanning = true;
+		if (viewPanning) {
+			if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+				viewPanning = false;
+			} else if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) {
+				leaveFit();
+				viewCenter -= glm::vec2(io.MouseDelta.x / size.x, io.MouseDelta.y / size.y);
+			}
+			ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+		}
+		if (hovered && !io.WantTextInput && ImGui::IsKeyChordPressed(ImGuiKey_Home)) viewFit = true;
+		viewCenter = glm::clamp(viewCenter, glm::vec2(0.0f), glm::vec2(1.0f));
+		layout();
 	}
-	if (hovered && !io.WantTextInput && ImGui::IsKeyChordPressed(ImGuiKey_Home)) viewFit = true;
-	viewCenter = glm::clamp(viewCenter, glm::vec2(0.0f), glm::vec2(1.0f));
-	layout();
 
 	// Solo se dibuja la parte visible, a la resolución de la pantalla: con zoom no pierde nitidez.
 	const ImVec2 visMin(std::max(imageMin.x, content.x), std::max(imageMin.y, content.y));
@@ -960,10 +1076,13 @@ void ofApp::drawViewer() {
 	}
 
 	if (comp) {
+		// Dónde se ve cada punto de la composición: en la imagen tal cual, en la equirectangular o en la esfera.
+		const gv::ViewMap map = viewerMap(imageMin, size);
 		// Trayectoria del emisor seleccionado (debajo de los gizmos).
-		if (showOverlays) drawMotionPath(*comp, imageMin, size);
+		if (showOverlays) drawMotionPath(*comp, map, imageMin, ImVec2(imageMin.x + size.x, imageMin.y + size.y));
 		// Emisores: gizmos, clics y atajos (Mayús+A, G, Mayús+D, X, H, Alt+H) con el ratón sobre el visor.
-		if (emitters.viewer(comp->emitters, imageMin, size, hovered && !viewPanning, showOverlays)) markChanged();
+		const bool canEdit = hovered && !viewPanning && !sphereOrbiting;
+		if (emitters.viewer(comp->emitters, imageMin, size, canEdit, showOverlays, shownView == ViewFlat ? nullptr : &map)) markChanged();
 		// I: keyframe de posición del emisor seleccionado (Alt+I lo quita), como I en el visor de Blender.
 		if (hovered && !io.WantTextInput && !emitters.busy()) {
 			const bool add = ImGui::IsKeyChordPressed(ImGuiKey_I);
@@ -1000,8 +1119,10 @@ void ofApp::drawViewer() {
 	}
 
 	// Datos superpuestos en la esquina, como el visor de Blender.
-	const std::string overlay = openName() + "  ·  " + ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight)
-		+ "  ·  fotograma " + ofToString(frame) + "  ·  " + ofToString(int(ofGetFrameRate())) + " fps";
+	const std::string outSize = eqOut ? ofToString(eqSize.x) + " x " + ofToString(eqSize.y) + " equirectangular"
+	                                  : ofToString(project.outputWidth) + " x " + ofToString(project.outputHeight);
+	const std::string overlay = openName() + "  ·  " + outSize + "  ·  fotograma " + ofToString(frame) + "  ·  "
+		+ ofToString(int(ofGetFrameRate())) + " fps";
 	dl->AddText(ImVec2(content.x + 10, content.y + 6), IM_COL32(220, 220, 220, 200), overlay.c_str());
 	if (calculating() && !job.active) {
 		char buf[96];
@@ -1015,7 +1136,62 @@ void ofApp::drawViewer() {
 // fotograma del área de trabajo (puntos más separados = va más rápido) y un cuadrado en cada keyframe de posición.
 // Solo si se mueve: keyframes o nodos en su posición, o el Recorrido de una Cometa. Se calcula poco a poco (unos
 // milisegundos por fotograma de la interfaz) y se guarda hasta que cambia algo del proyecto.
-void ofApp::drawMotionPath(const gv::Composition& c, const ImVec2& imageMin, const ImVec2& size) {
+gv::ViewMap ofApp::viewerMap(const ImVec2& imageMin, const ImVec2& size) const {
+	gv::ViewMap m;
+	const float aspect = outputAspect();
+	const glm::vec2 o(imageMin.x, imageMin.y), z(std::max(size.x, 1.0f), std::max(size.y, 1.0f));
+	m.aspect = aspect;
+	if (shownView == ViewFlat) {
+		m.toScreen = [o, z](const glm::vec2& n, glm::vec2& s) {
+			s = { o.x + n.x * z.x, o.y + (1.0f - n.y) * z.y };
+			return true;
+		};
+		m.toFlat = [o, z](const glm::vec2& s, glm::vec2& n) {
+			n = { (s.x - o.x) / z.x, 1.0f - (s.y - o.y) / z.y };
+			return true;
+		};
+		return m;
+	}
+	const gv::SphereSettings sph = drive.sphere;
+	// Envolver 360° con todos los Fluidos con los bordes unidos: los emisores pasan por la costura de atrás.
+	bool allWrap = true;
+	if (const gv::Composition* c = project.comp(openComp)) {
+		for (const auto& f : c->fluids) allWrap = allWrap && f.wrapX;
+	}
+	m.wrapX = sph.shape == gv::SphereSettings::Wrap && allWrap;
+	if (shownView == ViewEquirect) {
+		m.maxJump = z.x * 0.5f;
+		m.toScreen = [sph, aspect, o, z](const glm::vec2& n, glm::vec2& s) {
+			glm::vec3 d;
+			if (!gv::flatToSphere(sph, aspect, n, d)) return false;
+			const glm::vec2 uv = gv::dirToEquirect(d);
+			s = { o.x + uv.x * z.x, o.y + (1.0f - uv.y) * z.y };
+			return true;
+		};
+		m.toFlat = [sph, aspect, o, z](const glm::vec2& s, glm::vec2& n) {
+			glm::vec2 uv((s.x - o.x) / z.x, 1.0f - (s.y - o.y) / z.y);
+			if (uv.y < 0.0f || uv.y > 1.0f) return false;
+			uv.x -= std::floor(uv.x);
+			return gv::sphereToFlat(sph, aspect, gv::equirectToDir(uv), n);
+		};
+		return m;
+	}
+	const gv::SphereView v = gv::SphereView::make(sphereCam, z.x / z.y);
+	m.toScreen = [sph, aspect, o, z, v](const glm::vec2& n, glm::vec2& s) {
+		glm::vec3 d;
+		glm::vec2 q;
+		if (!gv::flatToSphere(sph, aspect, n, d) || !v.project(d, q)) return false;
+		s = o + q * z;
+		return true;
+	};
+	m.toFlat = [sph, aspect, o, z, v](const glm::vec2& s, glm::vec2& n) {
+		glm::vec3 d;
+		return v.pick((s - o) / z, d) && gv::sphereToFlat(sph, aspect, d, n);
+	};
+	return m;
+}
+
+void ofApp::drawMotionPath(const gv::Composition& c, const gv::ViewMap& map, const ImVec2& clipMin, const ImVec2& clipMax) {
 	MotionPath& mp = motionPath;
 	const uint32_t seed = emitters.selectedSeed(c.emitters);
 	const gv::Emitter* sel = nullptr;
@@ -1076,15 +1252,19 @@ void ofApp::drawMotionPath(const gv::Composition& c, const ImVec2& imageMin, con
 	const std::vector<glm::vec2>& pts = mp.points.empty() ? mp.building : mp.points;
 	if (pts.size() < 2) return;
 
-	const auto screen = [&](const glm::vec2& n) { return ImVec2(imageMin.x + n.x * size.x, imageMin.y + (1.0f - n.y) * size.y); };
-	std::vector<ImVec2> s;
-	s.reserve(pts.size());
-	for (const auto& p : pts) s.push_back(screen(p));
+	// En la esfera, la línea se corta donde queda detrás; en la vista equirectangular, en la costura.
 	ImDrawList* dl = ImGui::GetWindowDrawList();
-	dl->PushClipRect(imageMin, ImVec2(imageMin.x + size.x, imageMin.y + size.y), true);
-	dl->AddPolyline(s.data(), int(s.size()), IM_COL32(0, 0, 0, 110), ImDrawFlags_None, 3.0f);
-	dl->AddPolyline(s.data(), int(s.size()), IM_COL32(255, 160, 50, 170), ImDrawFlags_None, 1.2f);
-	for (const auto& p : s) dl->AddCircleFilled(p, 1.6f, IM_COL32(255, 255, 255, 170));
+	dl->PushClipRect(clipMin, clipMax, true);
+	for (const auto& run : gv::mapPolyline(map, pts)) {
+		dl->AddPolyline(run.data(), int(run.size()), IM_COL32(0, 0, 0, 110), ImDrawFlags_None, 3.0f);
+		dl->AddPolyline(run.data(), int(run.size()), IM_COL32(255, 160, 50, 170), ImDrawFlags_None, 1.2f);
+	}
+	std::vector<glm::vec2> s(pts.size());
+	std::vector<char> seen(pts.size(), 0);
+	for (size_t i = 0; i < pts.size(); ++i) {
+		seen[i] = map.toScreen(pts[i], s[i]) ? 1 : 0;
+		if (seen[i]) dl->AddCircleFilled(ImVec2(s[i].x, s[i].y), 1.6f, IM_COL32(255, 255, 255, 170));
+	}
 	// Keyframes de posición: un cuadrado, como en After Effects.
 	std::set<int> keys;
 	for (const char* key : { "x", "y" }) {
@@ -1095,7 +1275,8 @@ void ofApp::drawMotionPath(const gv::Composition& c, const ImVec2& imageMin, con
 	for (int f : keys) {
 		if (f < first || f > last) continue;
 		const int i = std::min(int(std::lround(double(f - first) / step)), int(s.size()) - 1);
-		const ImVec2 p = s[i];
+		if (!seen[i]) continue;
+		const ImVec2 p(s[i].x, s[i].y);
 		dl->AddRectFilled(ImVec2(p.x - 4.5f, p.y - 4.5f), ImVec2(p.x + 4.5f, p.y + 4.5f), IM_COL32(0, 0, 0, 140));
 		dl->AddRect(ImVec2(p.x - 3.5f, p.y - 3.5f), ImVec2(p.x + 3.5f, p.y + 3.5f), IM_COL32(255, 160, 50, 255), 0.0f, 0, 1.5f);
 	}
