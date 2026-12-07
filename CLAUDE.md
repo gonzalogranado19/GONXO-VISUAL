@@ -93,4 +93,12 @@ la tinta (`drawBalls`, recibe los emisores en `render`). Ajustes en secciones Bo
 `NodeHost::section`); color «Según velocidad» (`SpeedColor`, `color2`). Trayectoria del emisor seleccionado en el
 visor: `ofApp::drawMotionPath` (caché hasta que cambia `editCount`). Pendiente: recorrido dibujado con Progreso y
 rebotes.
+Salida equirectangular (rama `feature/salida-equirectangular`, sale de `main`, formato 9): categoría de nodos
+«Opciones de salida» con "output" y "outputEquirect" (una por composición; `findOutput`, `switchOutput` en
+FluidNodes). Ajustes `Composition::sphere` (`SphereSettings`, matemáticas en `src/core/Sphere.*`: Envolver 360°,
+Plano en la esfera, Domo; rutas de animación "sphere.<clave>"). Pases de GPU en `src/modules/sphere/SphereRender.*`
+(plana → equirectangular y la esfera 3D del visor). `ofApp::renderEquirect` pinta la composición plana y la pone en
+la esfera (también la general, `GeneralComp::equirect`). Visor: `viewMode` Plano / Equirectangular / Esfera
+(`SphereCamera`); los gizmos de emisores usan un `ViewMap` (EmitterEditor) para ir sobre la esfera.
+`FluidParams::wrapX` («Unir bordes»): texturas en REPEAT horizontal y sin paredes a los lados.
 **Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, transformar capas, ambilight o audio).

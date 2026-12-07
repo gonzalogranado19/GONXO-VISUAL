@@ -73,7 +73,8 @@ otro nodo (un oscilador mueve un color o un tamaño). La escena se evalúa una v
 | Rampa de color | Aspecto | Degradado como el ColorRamp de Blender |
 | Mezclar | Composición | Une dos imágenes con modos de fusión |
 | Desenfoque / Glow | Efecto | Postprocesado básico |
-| Salida | Salida | Lo que se ve en el visor y lo que se renderiza |
+| Salida | Opciones de salida | Lo que se ve en el visor y lo que se renderiza |
+| Salida equirectangular | Opciones de salida | La composición puesta en una esfera: imagen 2:1 para pantallas esféricas, 360° y cúpulas (hecho) |
 | Ambilight | Salida | Lee zonas de la imagen y envía el color a los LEDs |
 
 **Estado en la v0.4:** existen Fluido, Emisor, Salida, Oscilador, Aleatorio, Tiempo, Valor, Matemáticas, Mapear
@@ -118,6 +119,19 @@ formato, carpeta), cola de render y codificación con FFmpeg (NVENC si hay NVIDI
 rango (área de trabajo o todo), progreso y cancelar; recalcula desde el fotograma 0. El visor tiene zoom (rueda,
 25–400 %) sin perder nitidez. Desde la v0.7 se exporta lo que está abierto: la composición general con todas
 sus capas o una composición sola. Faltan EXR, vídeo (H.265, HAP, ProRes), cola de render y datos de ambilight.
+
+**Salida equirectangular** (formato de proyecto 9): en vez de la Salida normal, una composición puede tener la
+Salida equirectangular (las dos están en la sección «Opciones de salida» del menú Añadir; elegir una sustituye a
+la otra con sus cables). Pone la composición plana en una esfera y saca la imagen equirectangular 2:1 (de 2048 x
+1024 a 8192 x 4096) que usan las pantallas esféricas, los vídeos 360° y las cúpulas. Formas: Envolver 360° (Giro,
+Latitud, Alto; con «Unir bordes» en el Fluido el líquido cruza la costura de atrás), Plano en la esfera (proyección
+gnomónica como VR Plane to Sphere de After Effects: Giro, Latitud, Ancho, Rotación) y Domo (equidistante azimutal,
+como un planetario: Giro, Inclinación, Apertura). Los ajustes se animan y aceptan cables. El visor tiene «Vista»
+Plano / Equirectangular / Esfera (3D desde fuera o desde dentro) y en las tres se editan los emisores. La
+composición general tiene «Proyección» Plana o Equirectangular: cada capa se pone en la esfera con la forma de su
+composición. La simulación sigue siendo plana (la composición a la resolución de la Salida del proyecto); la
+esfera es solo la forma de ponerla. Pendiente: emisores pensados para la esfera (distancias iguales en toda ella)
+y exportar a la vez la versión plana.
 
 | Formato | Para qué | Notas |
 | --- | --- | --- |

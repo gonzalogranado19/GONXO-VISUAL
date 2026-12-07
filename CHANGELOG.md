@@ -5,6 +5,23 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 
 ## [Sin publicar]
 
+### Añadido
+- **Salida equirectangular** (formato de proyecto 9): en el panel Nodos, el menú Añadir tiene la sección
+  «Opciones de salida» con «Salida» y «Salida equirectangular». Elegir una sustituye a la otra con sus cables
+  (también en Propiedades › Composición › Salida). La equirectangular pone la composición en una esfera y exporta
+  la imagen 2:1 que usan las pantallas esféricas, los vídeos 360° y las cúpulas. Tres formas: **Envolver 360°**
+  (Giro, Latitud, Alto), **Plano en la esfera** (Giro, Latitud, Ancho, Rotación) y **Domo** (Giro, Inclinación,
+  Apertura). Sus ajustes llevan keyframes y se pueden mover con cables. Resolución de 2048 x 1024 a 8192 x 4096.
+- **Vista** del visor con Salida equirectangular: Plano (la composición tal cual), Equirectangular (la imagen que
+  se exporta) o Esfera (en 3D). En la Esfera: botón central gira, rueda acerca, Inicio vuelve y «Desde dentro» la
+  enseña como un vídeo 360° o una cúpula. Los emisores se seleccionan, se mueven (arrastrar o G), se añaden
+  (Mayús+A), se borran y llevan keyframes (I) también encima de la esfera, con su trayectoria.
+- **Unir bordes** (Fluido › Gravedad): lo que sale por un lado entra por el otro, sin costura. Se activa solo al
+  pasar a la Salida equirectangular con Envolver 360°, y los emisores pueden cruzar la costura de atrás.
+- Composición general: **Proyección** Plana o Equirectangular, con su Resolución. Cada capa va en la esfera con la
+  forma de la Salida equirectangular de su composición.
+- Exportar con Salida equirectangular guarda la imagen 2:1 a la Resolución elegida.
+
 ## [0.8.0] - 2026-12-07
 
 Reúne todo lo hecho desde la 0.1.0: emisores en el visor (v0.2), tinta y disparos (v0.3), editor de nodos (v0.4),

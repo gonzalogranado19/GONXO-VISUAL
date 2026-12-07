@@ -118,6 +118,15 @@ tiempo, arrastra la barra de una capa para moverla y sus bordes para recortarla;
 subirla o bajarla, doble clic para abrir su composición. En Propiedades, cada capa tiene Opacidad (con keyframes)
 y Fusión (Normal, Añadir, Pantalla, Multiplicar, Aclarar). Exportar guarda lo que está abierto.
 
+Esfera (pantallas esféricas, vídeos 360° y cúpulas): en el panel Nodos, Mayús+A › **Opciones de salida** ›
+**Salida equirectangular** sustituye a la Salida (o Propiedades › Composición › Salida › Equirectangular). Elige la
+Forma: **Envolver 360°** da la vuelta entera, como la etiqueta de una lata (activa «Unir bordes» en el Fluido para
+que no se vea la costura de detrás); **Plano en la esfera** pega la composición en una parte de la esfera; **Domo**
+la pone como la cúpula de un planetario. En el visor, **Vista** cambia entre Plano, Equirectangular (lo que se
+exporta, 2:1) y **Esfera** en 3D: botón central para girar, rueda para acercar, Inicio para volver y «Desde dentro»
+para verla como un vídeo 360°. Los emisores se mueven y se editan también sobre la esfera. En la composición
+general, **Proyección › Equirectangular** pone cada capa en la esfera.
+
 Varios Fluidos: en Propiedades, «+» junto al Fluido añade otro con su propio estilo, viscosidad y gravedad (se
 mezclan con el nodo Mezclar imágenes); en cada emisor, «Fluido» elige a cuál va. El estilo solo cambia la textura:
 el color lo pone siempre cada emisor y el fondo, la composición.
@@ -130,7 +139,8 @@ el ratón). Arrastrando su pestaña, un panel se mueve y se acopla en otro sitio
 **Ventana → Restablecer distribución** la deja como al principio.
 Exportar (sección de Propiedades): elige la carpeta con **Elegir…**, el nombre y el rango (área de trabajo o
 toda la línea de tiempo) y pulsa **Exportar secuencia PNG**: salen `nombre_0000.png`, `nombre_0001.png`… a la
-resolución de salida. Sin carpeta elegida, se guardan en `bin\data\renders`.
+resolución de salida (con Salida equirectangular, la imagen 2:1 de su Resolución). Sin carpeta elegida, se
+guardan en `bin\data\renders`.
 
 ## Estructura
 
