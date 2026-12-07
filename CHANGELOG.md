@@ -105,6 +105,11 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
   (Normal, Añadir, Pantalla, Multiplicar, Aclarar y Opacidad). Cada emisor elige su Fluido en Propiedades
   («Fluido») o con el cable en Nodos; la lista de emisores dice a cuál va cada uno.
 - Exportar guarda lo que está abierto: la composición general con todas sus capas, o una composición sola.
+- Copiar y pegar nodos, como en Blender: Ctrl+C copia los nodos seleccionados y Ctrl+V los pega donde está el
+  ratón, en la misma composición o en otra (ábrela en el panel Proyecto); también en el menú Nodo. Un emisor o un
+  Fluido se pega con todos sus ajustes y sus keyframes; los cables entre los nodos copiados se conservan. Un emisor
+  pegado sin su Fluido suelta líquido en el Fluido que se edita, y un Fluido pegado se pone encima de lo que ya se
+  veía. La Salida no se copia.
 
 ### Cambiado
 - Los emisores sustituyen a «Fuentes de líquido» (número de fuentes, dirección, ritmo, tamaño, empuje y

@@ -53,6 +53,7 @@ otro nodo (un oscilador mueve un color o un tamaño). La escena se evalúa una v
 | --- | --- |
 | Shift+A | Añadir nodo (menú con buscador) |
 | Ctrl+G / Tab | Agrupar nodos / entrar y salir del grupo |
+| Ctrl+C / Ctrl+V | Copiar y pegar nodos, también de una composición a otra (hecho) |
 | M | Silenciar nodo (bypass) |
 | N | Panel de propiedades del nodo seleccionado |
 | I | Insertar keyframe en el parámetro bajo el ratón |

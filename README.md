@@ -88,6 +88,7 @@ Nodos (panel debajo del visor, con el ratón encima, como en Blender):
 | Ctrl+clic derecho y arrastrar | Cortar cables (cuchillo) |
 | Clic / arrastrar en el fondo | Seleccionar / seleccionar con rectángulo (Mayús: añadir) |
 | G / Mayús+D | Mover / duplicar y mover |
+| Ctrl+C / Ctrl+V | Copiar / pegar donde está el ratón, también en otra composición (ábrela en el panel Proyecto). Un emisor o un Fluido se pega con sus ajustes y sus keyframes |
 | X o Supr | Borrar |
 | M / H | Silenciar / plegar |
 | A / Alt+A | Seleccionar todo / nada |

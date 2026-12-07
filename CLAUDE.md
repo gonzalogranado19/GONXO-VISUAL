@@ -81,4 +81,7 @@ el estilo solo cambia la textura, el color es de cada emisor. `CompPlayer` / `Co
 (`src/modules/fluid/CompPlayer.*`) simulan y mezclan; la interfaz va en `ofApp.cpp`, `ofAppPanels.cpp` (Propiedades,
 Proyecto, Información) y `ofAppProject.cpp` (archivos, composiciones, deshacer, exportar). Lo que cambia la lista
 de composiciones o el proyecto entero se hace con `later(...)` al principio del fotograma siguiente.
+Copiar y pegar nodos (rama `feature/copiar-pegar`, sobre `feature/composiciones`, sin cambio de formato):
+Ctrl+C / Ctrl+V en `NodeEditor` (portapapeles en memoria, sirve entre composiciones y proyectos); lo que vive fuera
+del nodo viaja con `NodeHost::copyExtra` / `onPasted` (en `CompNodeHost`: el emisor o el Fluido y sus keyframes).
 **Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, transformar capas, ambilight o audio).
