@@ -5,6 +5,11 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 
 ## [Sin publicar]
 
+## [0.8.0] - 2026-12-07
+
+Reúne todo lo hecho desde la 0.1.0: emisores en el visor (v0.2), tinta y disparos (v0.3), editor de nodos (v0.4),
+línea de tiempo (v0.5), tipos de emisor (v0.6), paneles, composiciones (v0.7), copiar y pegar nodos y la Cometa.
+
 ### Añadido
 - Emisores en el visor (v0.2): cada emisor es un Punto o una Línea que se coloca y se mueve en la imagen,
   como un objeto en Blender. Mayús+A añade, clic selecciona, arrastrar o G mueve, Mayús+D duplica,
