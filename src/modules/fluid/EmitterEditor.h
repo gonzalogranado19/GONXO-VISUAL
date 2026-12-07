@@ -48,6 +48,9 @@ public:
 	void select(const std::vector<Emitter>& list, uint32_t seed);
 	bool remove(std::vector<Emitter>& list, uint32_t seed);
 	uint32_t duplicate(std::vector<Emitter>& list, uint32_t seed); // devuelve la semilla de la copia (0 si no existe)
+	// Un emisor copiado (de esta composición o de otra). Conserva su semilla y su nombre si están libres, para que
+	// salga igual que donde se copió. Devuelve su semilla.
+	uint32_t paste(std::vector<Emitter>& list, Emitter e);
 
 	// Resultado de los nodos en este fotograma: los gizmos se dibujan donde está cada emisor ahora y los
 	// parámetros movidos por un cable se ven en morado. nullptr = sin nodos.

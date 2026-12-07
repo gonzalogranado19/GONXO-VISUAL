@@ -143,6 +143,11 @@ public:
 	void onDelete(const Node& n) override;
 	bool canDuplicate(const Node& n) const override;
 	void onDuplicated(NodeGraph& g, int sourceId, int copyId) override;
+	// Un nodo Emisor o Fluido se copia con su emisor o sus ajustes y sus keyframes; al pegarlo (aquí o en otra
+	// composición) se crean de nuevo. Un emisor pegado sin Fluido va al que se edita; lo que da imagen y no va a
+	// ningún sitio llega a la Salida, encima de lo que ya se veía.
+	std::any copyExtra(const Node& n) const override;
+	void onPasted(NodeGraph& g, const std::vector<int>& ids, const std::vector<std::any>& extras) override;
 	void onSelect(const Node& n) override;
 	std::vector<AddEntry> addEntries() override;
 

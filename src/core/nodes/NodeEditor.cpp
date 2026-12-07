@@ -533,7 +533,7 @@ bool NodeEditor::draw(NodeGraph& g, const NodeRegistry& reg, NodeHost& host, con
 	drawGrid(dl);
 
 	// Recordatorio de los atajos, abajo a la izquierda (como la barra de estado de Blender), debajo de los nodos.
-	const char* hint = "Mayús+A añadir  ·  arrastra un conector para unir  ·  Ctrl+clic der. corta  ·  rueda zoom  ·  botón central mueve  ·  Inicio encuadra";
+	const char* hint = "Mayús+A añadir  ·  arrastra un conector para unir  ·  Ctrl+clic der. corta  ·  Ctrl+C / Ctrl+V copia y pega  ·  rueda zoom  ·  botón central mueve  ·  Inicio encuadra";
 	dl->AddText(ImVec2(origin.x + 8.0f, origin.y + canvasSize.y - ImGui::GetFontSize() - 6.0f), IM_COL32(160, 160, 160, 150), hint);
 
 	// Fondo del lienzo: recoge los clics que no caen en un control de un nodo.
@@ -747,6 +747,10 @@ bool NodeEditor::draw(NodeGraph& g, const NodeRegistry& reg, NodeHost& host, con
 			startGrab(g);
 		} else if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_D)) {
 			changed |= duplicateSelected(g, reg, host);
+		} else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C)) {
+			copySelected(g, reg, host);
+		} else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V)) {
+			changed |= paste(g, host, toGraph(mouse)); // donde está el ratón
 		} else if (ImGui::IsKeyChordPressed(ImGuiKey_X) || ImGui::IsKeyChordPressed(ImGuiKey_Delete)) {
 			changed |= deleteSelected(g, host);
 		} else if (ImGui::IsKeyChordPressed(ImGuiKey_M)) {
@@ -974,6 +978,15 @@ void NodeEditor::menuBar(NodeGraph& g, const NodeRegistry& reg, NodeHost& host) 
 	if (ImGui::BeginMenu("Nodo")) {
 		const bool sel = !selected.empty();
 		if (ImGui::MenuItem("Duplicar", "Mayús+D", false, sel)) pendingChange |= duplicateSelected(g, reg, host);
+		if (ImGui::MenuItem("Copiar", "Ctrl+C", false, sel)) copySelected(g, reg, host);
+		if (ImGui::BeginItemTooltip()) {
+			ImGui::TextUnformatted("Copia los nodos seleccionados (con sus emisores, Fluidos y keyframes) para pegarlos\n"
+				"en esta composición o en otra: ábrela en el panel Proyecto y pulsa Ctrl+V sobre el panel Nodos.");
+			ImGui::EndTooltip();
+		}
+		if (ImGui::MenuItem("Pegar", "Ctrl+V", false, !clip.nodes.empty())) {
+			pendingChange |= paste(g, host, toGraph(ImVec2(origin.x + canvasSize.x * 0.5f, origin.y + canvasSize.y * 0.5f)));
+		}
 		if (ImGui::MenuItem("Borrar", "X", false, sel)) pendingChange |= deleteSelected(g, host);
 		ImGui::Separator();
 		if (ImGui::MenuItem("Silenciar", "M", false, sel)) pendingChange |= toggleMute(g, reg);
@@ -1068,6 +1081,79 @@ bool NodeEditor::duplicateSelected(NodeGraph& g, const NodeRegistry& reg, NodeHo
 		bringToFront(kv.second);
 	}
 	startGrab(g);
+	return true;
+}
+
+// Ctrl+C, como en Blender: los nodos seleccionados y los cables entre ellos. Lo que vive fuera del nodo (el
+// emisor de un nodo Emisor, los ajustes de un Fluido) lo guarda el anfitrión. La Salida no se copia.
+bool NodeEditor::copySelected(const NodeGraph& g, const NodeRegistry& reg, const NodeHost& host) {
+	Clipboard c;
+	std::set<int> ids;
+	bool skipped = false;
+	for (const auto& n : g.nodes) {
+		if (!selected.count(n.id)) continue;
+		const NodeType* t = reg.find(n.type);
+		if (!t || t->unique || !host.canDuplicate(n)) {
+			skipped = true;
+			continue;
+		}
+		c.nodes.push_back(n);
+		c.extras.push_back(host.copyExtra(n));
+		ids.insert(n.id);
+	}
+	if (c.nodes.empty()) {
+		message = skipped ? "La Salida no se puede copiar" : "Selecciona los nodos que quieres copiar";
+		return false;
+	}
+	for (const auto& l : g.links) {
+		if (ids.count(l.fromNode) && ids.count(l.toNode)) c.links.push_back(l);
+	}
+	glm::vec2 lo = c.nodes.front().pos, hi = lo;
+	for (const auto& n : c.nodes) {
+		lo = glm::min(lo, n.pos);
+		hi = glm::max(hi, n.pos);
+	}
+	c.center = (lo + hi) * 0.5f;
+	const size_t count = c.nodes.size();
+	clip = std::move(c);
+	message = (count == 1 ? std::string("1 nodo copiado") : std::to_string(count) + " nodos copiados") +
+		". Para pegarlo en otra composición: ábrela (panel Proyecto) y pulsa Ctrl+V con el ratón sobre el panel Nodos.";
+	return true;
+}
+
+// Ctrl+V: los nodos copiados, centrados en «at», con sus cables y seleccionados. Se puede pegar varias veces.
+bool NodeEditor::paste(NodeGraph& g, NodeHost& host, glm::vec2 at) {
+	if (clip.nodes.empty()) {
+		message = "No hay nodos copiados: selecciónalos y pulsa Ctrl+C";
+		return false;
+	}
+	std::map<int, int> ids; // id copiado -> id nuevo
+	std::vector<int> created;
+	for (const auto& src : clip.nodes) {
+		Node n = src;
+		n.id = g.nextId++;
+		n.pos = src.pos - clip.center + at;
+		g.nodes.push_back(n);
+		ids[src.id] = n.id;
+		created.push_back(n.id);
+	}
+	for (const auto& l : clip.links) g.links.push_back({ ids[l.fromNode], l.fromSocket, ids[l.toNode], l.toSocket });
+	host.onPasted(g, created, clip.extras);
+
+	selected.clear();
+	syncOrder(g);
+	size_t count = 0;
+	for (int id : created) {
+		if (!g.find(id)) continue; // el anfitrión no ha podido pegarlo
+		selected.insert(id);
+		bringToFront(id);
+		++count;
+	}
+	if (!count) {
+		message = "No se ha podido pegar nada";
+		return true;
+	}
+	if (message.empty()) message = count == 1 ? std::string("1 nodo pegado") : std::to_string(count) + " nodos pegados";
 	return true;
 }
 

@@ -499,6 +499,16 @@ uint32_t EmitterEditor::duplicate(std::vector<Emitter>& list, uint32_t seed) {
 	return 0;
 }
 
+uint32_t EmitterEditor::paste(std::vector<Emitter>& list, Emitter e) {
+	const bool seedUsed = std::any_of(list.begin(), list.end(), [&](const Emitter& x) { return x.seed == e.seed; });
+	if (seedUsed || e.seed == 0) e.seed = nextSeed(list);
+	if (nameUsed(list, e.name)) e.name = copyName(list, e.name);
+	list.push_back(e);
+	selected = int(list.size()) - 1;
+	renaming = -1;
+	return e.seed;
+}
+
 const Emitter& EmitterEditor::shown(const Emitter& e) const {
 	const Emitter* now = drive ? drive->emitter(e.seed) : nullptr;
 	return now ? *now : e;

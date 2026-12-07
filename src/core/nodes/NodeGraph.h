@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ofMain.h"
+#include <any>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -156,6 +157,12 @@ public:
 	virtual void onDelete(const Node&) {}
 	virtual bool canDuplicate(const Node&) const { return true; }
 	virtual void onDuplicated(NodeGraph&, int sourceId, int copyId) {}
+	// Copiar y pegar (Ctrl+C / Ctrl+V), también de una composición a otra. Lo que vive fuera del nodo (el emisor de
+	// un nodo Emisor, los ajustes de un Fluido, sus keyframes) viaja aparte, en «extra».
+	virtual std::any copyExtra(const Node&) const { return {}; }
+	// Nodos recién pegados (ya en el grafo, con los cables que había entre ellos) y lo copiado de cada uno, en el
+	// mismo orden. Puede quitar los que no sepa pegar.
+	virtual void onPasted(NodeGraph&, const std::vector<int>& ids, const std::vector<std::any>& extras) {}
 	virtual void onSelect(const Node&) {}
 	virtual std::vector<AddEntry> addEntries() { return {}; }
 };

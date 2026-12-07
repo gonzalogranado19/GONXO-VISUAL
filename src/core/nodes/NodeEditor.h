@@ -73,6 +73,8 @@ private:
 	void select(int id, NodeGraph& g, NodeHost& host);
 	bool deleteSelected(NodeGraph& g, NodeHost& host);
 	bool duplicateSelected(NodeGraph& g, const NodeRegistry& reg, NodeHost& host);
+	bool copySelected(const NodeGraph& g, const NodeRegistry& reg, const NodeHost& host);
+	bool paste(NodeGraph& g, NodeHost& host, glm::vec2 at); // at: centro de lo pegado en el lienzo
 	bool toggleMute(NodeGraph& g, const NodeRegistry& reg);
 	bool toggleCollapse(NodeGraph& g);
 
@@ -107,6 +109,15 @@ private:
 	std::string search;
 	std::string message, tip;
 	bool pendingChange = false;
+
+	// Nodos copiados (Ctrl+C). Se conservan al cambiar de composición o de proyecto, para pegarlos en otra.
+	struct Clipboard {
+		std::vector<Node> nodes;
+		std::vector<Link> links;      // solo los que unen nodos copiados
+		std::vector<std::any> extras; // lo que el anfitrión guarda de cada nodo (NodeHost::copyExtra)
+		glm::vec2 center { 0.0f };
+	};
+	Clipboard clip;
 };
 
 }

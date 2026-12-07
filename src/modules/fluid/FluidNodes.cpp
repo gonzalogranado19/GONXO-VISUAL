@@ -999,6 +999,109 @@ void CompNodeHost::onDuplicated(NodeGraph& g, int sourceId, int copyId) {
 	(void)sourceId;
 }
 
+namespace {
+
+// Lo que viaja con un nodo Emisor o Fluido al copiarlo: sus ajustes y sus keyframes. Las rutas se guardan sin el
+// principio ("emitter.<semilla>." o "fluid.<id>."), que puede cambiar al pegar.
+struct EmitterClip {
+	Emitter emitter;
+	std::vector<Track> tracks;
+};
+struct FluidClip {
+	FluidParams fluid;
+	std::vector<Track> tracks;
+};
+
+std::vector<Track> tracksUnder(const Animation& a, const std::string& prefix) {
+	std::vector<Track> out;
+	for (const auto& t : a.tracks) {
+		if (t.path.compare(0, prefix.size(), prefix) != 0) continue;
+		Track copy = t;
+		copy.path = t.path.substr(prefix.size());
+		out.push_back(copy);
+	}
+	return out;
+}
+
+void addTracksUnder(Animation& a, const std::string& prefix, const std::vector<Track>& tracks) {
+	for (const auto& t : tracks) {
+		Track copy = t;
+		copy.path = prefix + t.path;
+		a.removeTrack(copy.path);
+		a.tracks.push_back(copy);
+	}
+}
+
+}
+
+std::any CompNodeHost::copyExtra(const Node& n) const {
+	if (const Emitter* e = emitterOf(n)) return EmitterClip { *e, tracksUnder(c.animation, emitterPath(e->seed, "")) };
+	if (const FluidParams* f = fluidOf(n)) return FluidClip { *f, tracksUnder(c.animation, fluidPath(f->id, "")) };
+	return {};
+}
+
+void CompNodeHost::onPasted(NodeGraph& g, const std::vector<int>& ids, const std::vector<std::any>& extras) {
+	const uint32_t target = c.fluid(activeFluid) ? activeFluid : c.fluids.front().id; // el Fluido que se edita
+	std::vector<int> emitterNodes, imageNodes, failed;
+	std::vector<std::string> fluidNames;
+	for (size_t i = 0; i < ids.size(); ++i) {
+		Node* n = g.find(ids[i]);
+		if (!n) continue;
+		const std::any* extra = i < extras.size() ? &extras[i] : nullptr;
+		if (n->type == "emitter") {
+			const EmitterClip* clip = extra ? std::any_cast<EmitterClip>(extra) : nullptr;
+			if (!clip) {
+				failed.push_back(n->id);
+				continue;
+			}
+			n->bound = editor.paste(c.emitters, clip->emitter);
+			addTracksUnder(c.animation, emitterPath(n->bound, ""), clip->tracks);
+			emitterNodes.push_back(n->id);
+		} else if (n->type == "fluid") {
+			const FluidClip* clip = extra ? std::any_cast<FluidClip>(extra) : nullptr;
+			if (!clip) {
+				failed.push_back(n->id);
+				continue;
+			}
+			// Su número y su nombre si están libres en esta composición; si no, los siguientes.
+			FluidParams f = clip->fluid;
+			if (f.id == 0 || c.fluid(f.id)) f.id = c.nextFluidId();
+			const bool nameUsed = std::any_of(c.fluids.begin(), c.fluids.end(), [&](const FluidParams& x) { return x.name == f.name; });
+			if (nameUsed || f.name.empty()) f.name = c.nextFluidName();
+			c.fluids.push_back(f);
+			n->bound = f.id;
+			addTracksUnder(c.animation, fluidPath(f.id, ""), clip->tracks);
+			activeFluid = f.id;
+			fluidNames.push_back(f.name);
+			imageNodes.push_back(n->id);
+		} else if (n->type == "mixImage") {
+			imageNodes.push_back(n->id);
+		}
+	}
+	for (int id : failed) g.remove(id);
+
+	// Lo que da imagen y no va a ningún sitio llega a la Salida, para que se vea enseguida.
+	for (int id : imageNodes) {
+		const bool used = std::any_of(g.links.begin(), g.links.end(), [&](const Link& l) { return l.fromNode == id; });
+		if (!used) attachImage(g, id); // ojo: puede añadir nodos (no guardar punteros a nodos)
+	}
+	// Un emisor pegado sin su Fluido suelta líquido en el que se edita, como uno nuevo.
+	int connected = 0;
+	for (int id : emitterNodes) {
+		const Node* n = g.find(id);
+		if (!n) continue;
+		const uint32_t seed = n->bound;
+		if (emitterTargets(c, seed).empty() && connectEmitterTo(c, seed, target)) ++connected;
+	}
+	if (connected) {
+		const FluidParams* f = c.fluid(target);
+		message = (connected == 1 ? std::string("El emisor pegado suelta") : std::string("Los emisores pegados sueltan")) +
+			" líquido en " + (f ? f->name : std::string("el Fluido")) + ". Para cambiarlo: «Fluido» en Propiedades o su cable.";
+	} else if (!fluidNames.empty()) {
+		message = fluidNames.back() + " pegado, encima de lo que ya se veía.";
+	}
+}
+
 void CompNodeHost::onSelect(const Node& n) {
 	if (n.type == "emitter") editor.select(c.emitters, n.bound); // también se selecciona en el visor y en Propiedades
 	if (n.type == "fluid" && c.fluid(n.bound)) activeFluid = n.bound; // Propiedades enseña ese Fluido
