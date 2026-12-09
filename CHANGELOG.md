@@ -22,6 +22,20 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 - Explosión y Colisión tienen una salida verde **Imagen** para llevarlas a la Salida (o a Mezclar imágenes), como
   en Blender: deja pasar la imagen de los Fluidos del efecto (el Fluido donde explota el emisor; los Fluidos que
   chocan, uno encima de otro). Silenciado (M), el efecto se apaga pero la imagen sigue pasando.
+- **Keyframes en los nodos**: las entradas de cualquier nodo (Frecuencia, Fase, Mínimo y Máximo del Oscilador; las
+  del Aleatorio, el Valor, la Explosión, la Colisión, Mezclar imágenes…) se animan como el resto: rombo en
+  Propiedades, o I con el ratón encima del valor en el propio nodo (Alt+I lo quita). El valor se tiñe de verde si
+  está animado y de amarillo con keyframe en este fotograma, y aparece en la línea de tiempo como «Oscilador /
+  Frecuencia» («Oscilador 2» si hay varios). Al cambiar la Frecuencia del Oscilador con keyframes la onda acelera o
+  frena suave, sin saltos. Duplicar, copiar y pegar un nodo se lleva sus keyframes.
+
+### Cambiado
+- **Propiedades enseña solo lo seleccionado**, como el panel N de Blender: el nodo activo del panel Nodos (o el
+  emisor elegido en el visor) y debajo lo de toda la composición (Composición, Emisores, Salida, Exportar y
+  Simulación). Fluido: estilo, gravedad, movimiento, superficie y resplandor; Emisor: todos sus ajustes; Salida:
+  Fondo y tipo de salida (y la Esfera si es equirectangular); cualquier otro nodo: sus opciones, sus entradas con
+  keyframes y lo que da ahora. Sin nada seleccionado, un aviso. La lista de emisores (Añadir, Duplicar, Borrar)
+  está en la sección plegable **Emisores**.
 
 ## [0.9.0] - 2026-12-07
 

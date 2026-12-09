@@ -112,4 +112,11 @@ Explosión y Colisión (rama `feature/explosion-colision`, sale de `main`, sin c
 `kCollide` frena y aparta cada cuerpo del resto de su grupo (lo propio se lee a la resolución del total).
 Los dos tienen salida "image" (`effectImageSocket`): en `evaluateComp` › `build` dejan pasar sus Fluidos con `ImageOp`
 Fluid/Mix (Normal), también silenciados.
+Propiedades del nodo (rama `feature/propiedades-nodo`, sale de `feature/explosion-colision`, sin cambio de formato):
+Propiedades enseña `nodeEditor.activeNode()` (`ofApp::drawCompProperties`: Fluido, Emisor, Salida o
+`drawNodeProperties` para el resto) y debajo lo general; el emisor elegido en el visor o la lista pasa a ser el nodo
+activo (`EmitterEditor::pickCount`, `ofApp::syncEmitterPick`). Keyframes en las entradas de los nodos: ruta
+"node.<id>.<clave>" (`nodePath`, `inputAnimPath`, `CompAnimHost::nodeInput`, `compNodeRegistry()`), I / Alt+I en el
+nodo (`NodeHost::animState` / `keyframe`). El Oscilador y el Aleatorio integran su entrada animada en el tiempo
+(`EvalContext::integrate`, `setupIntegrals`).
 **Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, transformar capas, ambilight o audio).

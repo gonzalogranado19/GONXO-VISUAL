@@ -100,6 +100,16 @@ de su grupo y se aparta con un empujón acotado (estable con cualquier Fuerza). 
 composición. Los dos tienen una salida Imagen que deja pasar la de sus Fluidos (el del emisor que explota; los que
 chocan, con Mezclar Normal uno encima de otro), también silenciados. Pendiente: que el choque pinte (salpicaduras o mezcla de color en el borde) y Colisión con máscaras.
 
+**Propiedades del nodo y keyframes en los nodos (después de la v0.9, sin cambio de formato):** Propiedades enseña
+solo el nodo activo (el último seleccionado en el panel Nodos, o el emisor elegido en el visor o en la lista), como
+el panel N de Blender, y debajo lo de toda la composición (Composición, lista de Emisores, Salida, Exportar,
+Simulación). Fluido, Emisor y Salida tienen sus secciones de siempre (el Fondo y el tipo de salida están en la
+Salida); los demás nodos, sus opciones, sus entradas y lo que dan ahora. Toda entrada de número o color de un nodo
+lleva keyframes (ruta `node.<id>.<clave>`; las del Fluido, Emisor y Salida siguen con las suyas): rombo en
+Propiedades o I / Alt+I encima del valor en el nodo. Lo que se acumula en el tiempo (la fase del Oscilador, el
+cambio del Aleatorio) suma la curva de keyframes en vez de multiplicar por el tiempo, para que cambiar la
+Frecuencia no haga saltar la onda.
+
 ## Línea de tiempo
 
 Como After Effects: composiciones con duración, fps y resolución. Capas (opacidad, fusión, entrada/salida, ojo,

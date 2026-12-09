@@ -49,7 +49,12 @@ o `compilar.bat` una vez), elegir **Release** y **x64** y pulsar F5.
 Keyframes, como en Blender y After Effects: en Propiedades, el rombo a la izquierda de cada parámetro (o I con
 el ratón encima) pone un keyframe en el fotograma actual; Alt+I lo quita. Verde = animado, amarillo = keyframe en
 este fotograma. Cambiar un parámetro animado crea su keyframe solo. I en el visor anima la posición del emisor
-seleccionado.
+seleccionado. Las entradas de los nodos (la Frecuencia del Oscilador, por ejemplo) también: rombo en Propiedades o
+I con el ratón encima del valor en el nodo.
+
+Propiedades (panel de la derecha), como el panel N de Blender: enseña el nodo seleccionado en el panel Nodos (o el
+emisor elegido en el visor) y, debajo, lo de toda la composición: Composición, Emisores (la lista), Salida,
+Exportar y Simulación.
 
 Línea de tiempo (panel de abajo, con el ratón encima):
 
@@ -131,7 +136,8 @@ subirla o bajarla, doble clic para abrir su composición. En Propiedades, cada c
 y Fusión (Normal, Añadir, Pantalla, Multiplicar, Aclarar). Exportar guarda lo que está abierto.
 
 Esfera (pantallas esféricas, vídeos 360° y cúpulas): en el panel Nodos, Mayús+A › **Opciones de salida** ›
-**Salida equirectangular** sustituye a la Salida (o Propiedades › Composición › Salida › Equirectangular). Elige la
+**Salida equirectangular** sustituye a la Salida (o selecciona el nodo Salida y en Propiedades › Salida elige
+Equirectangular). Elige la
 Forma: **Envolver 360°** da la vuelta entera, como la etiqueta de una lata (activa «Unir bordes» en el Fluido para
 que no se vea la costura de detrás); **Plano en la esfera** pega la composición en una parte de la esfera; **Domo**
 la pone como la cúpula de un planetario. En el visor, **Vista** cambia entre Plano, Equirectangular (lo que se
@@ -139,7 +145,7 @@ exporta, 2:1) y **Esfera** en 3D: botón central para girar, rueda para acercar,
 para verla como un vídeo 360°. Los emisores se mueven y se editan también sobre la esfera. En la composición
 general, **Proyección › Equirectangular** pone cada capa en la esfera.
 
-Varios Fluidos: en Propiedades, «+» junto al Fluido añade otro con su propio estilo, viscosidad y gravedad (se
+Varios Fluidos: con un Fluido seleccionado, en Propiedades, «+» junto al Fluido añade otro con su propio estilo, viscosidad y gravedad (se
 mezclan con el nodo Mezclar imágenes); en cada emisor, «Fluido» elige a cuál va. El estilo solo cambia la textura:
 el color lo pone siempre cada emisor y el fondo, la composición.
 
