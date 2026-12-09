@@ -298,6 +298,29 @@ void ofApp::drawNodeProperties(gv::Composition& c, int nodeId, bool& changed) {
 		if (!o.help.empty()) help(o.help.c_str());
 	}
 
+	// Recorrido pluma: cómo va el trazo (se dibuja en el visor mientras el nodo está seleccionado).
+	if (n->type == "penPath") {
+		const gv::PenPath path = gv::readPenPath(*n);
+		ImGui::PushTextWrapPos(0.0f);
+		if (path.points.empty()) {
+			ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1.0f), "Sin trazo: haz clic en el visor para poner el primer punto "
+				"(arrastra para curvarlo).");
+		} else {
+			ImGui::TextDisabled("Trazo de %d %s%s. Se edita en el visor mientras este nodo está seleccionado.",
+				int(path.points.size()), path.points.size() == 1 ? "punto" : "puntos", path.closed ? ", cerrado" : "");
+		}
+		ImGui::PopTextWrapPos();
+		if (!path.points.empty()) {
+			if (ImGui::Button("Borrar el trazo")) {
+				gv::PenPath empty;
+				empty.aspect = path.aspect;
+				gv::writePenPath(*n, empty);
+				changed = true;
+			}
+			tooltip("Quita todos los puntos para dibujarlo de nuevo (Ctrl+Z lo deshace).");
+		}
+	}
+
 	// Entradas, por secciones.
 	std::string section;
 	for (const auto& s : t->inputs) {
@@ -360,6 +383,11 @@ void ofApp::drawNodeProperties(gv::Composition& c, int nodeId, bool& changed) {
 		if (!tip.empty()) help(tip.c_str());
 	}
 	ImGui::PopID();
+}
+
+gv::Node* ofApp::activePenNode(gv::Composition& c) {
+	gv::Node* n = c.graph.find(nodeEditor.activeNode());
+	return n && n->type == "penPath" ? n : nullptr;
 }
 
 // Elegir un emisor en el visor (o en la lista) lo hace el nodo activo, aunque ya estuviera elegido; un clic en vacío

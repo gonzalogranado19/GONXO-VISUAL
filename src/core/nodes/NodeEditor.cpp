@@ -587,12 +587,18 @@ bool NodeEditor::draw(NodeGraph& g, const NodeRegistry& reg, NodeHost& host, con
 	// G (mover) en curso: los nodos siguen al ratón. Clic o Intro confirma; clic derecho o Esc cancela.
 	bool clickUsed = false;
 	if (mode == Mode::Grab) {
-		const glm::vec2 d((mouse.x - grabMouse.x) / zoom, (mouse.y - grabMouse.y) / zoom);
-		for (const auto& kv : moveStart) {
-			Node* n = g.find(kv.first);
-			if (n && n->pos != kv.second + d) {
-				n->pos = kv.second + d;
-				changed = true;
+		// Con el ratón fuera de la ventana no hay posición: los nodos se quedan quietos (si no, saldrían a una
+		// posición no válida que se guardaría en el proyecto).
+		const bool mouseOk = ImGui::IsMousePosValid(&mouse);
+		if (!ImGui::IsMousePosValid(&grabMouse) && mouseOk) grabMouse = mouse;
+		if (mouseOk && ImGui::IsMousePosValid(&grabMouse)) {
+			const glm::vec2 d((mouse.x - grabMouse.x) / zoom, (mouse.y - grabMouse.y) / zoom);
+			for (const auto& kv : moveStart) {
+				Node* n = g.find(kv.first);
+				if (n && n->pos != kv.second + d) {
+					n->pos = kv.second + d;
+					changed = true;
+				}
 			}
 		}
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)
@@ -844,12 +850,14 @@ bool NodeEditor::draw(NodeGraph& g, const NodeRegistry& reg, NodeHost& host, con
 		}
 		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 13.0f);
 		const bool enter = ImGui::InputTextWithHint("##buscar", "Buscar...", &search, ImGuiInputTextFlags_EnterReturnsTrue);
-		const int id = addMenu(g, reg, host, toGraph(io.MousePos), search, enter);
+		// Sin ratón sobre la ventana (Intro con el ratón fuera), en el centro del lienzo.
+		const ImVec2 at = ImGui::IsMousePosValid() ? io.MousePos : ImVec2(origin.x + canvasSize.x * 0.5f, origin.y + canvasSize.y * 0.5f);
+		const int id = addMenu(g, reg, host, toGraph(at), search, enter);
 		if (id) {
 			// El nodo nuevo aparece bajo el ratón y lo sigue hasta hacer clic, como en Blender.
 			if (Node* n = g.find(id)) {
 				const NodeType* t = reg.find(n->type);
-				n->pos = toGraph(io.MousePos) - glm::vec2((t ? t->width : 150.0f) * 0.5f, headerU * 0.5f);
+				n->pos = toGraph(at) - glm::vec2((t ? t->width : 150.0f) * 0.5f, headerU * 0.5f);
 			}
 			syncOrder(g);
 			select(id, g, host);

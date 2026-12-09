@@ -47,6 +47,7 @@ void ofApp::setup() {
 
 	// Tipos de nodo: los de control (núcleo) y los del módulo de fluidos.
 	nodeTypes.add(gv::coreNodeTypes());
+	nodeTypes.add(gv::animationNodeTypes());
 	nodeTypes.add(gv::fluidNodeTypes());
 	emitters.setDrive(&drive);
 	fluidPicker();
@@ -129,6 +130,7 @@ void ofApp::openComposition(uint32_t id) {
 		emitters.reset(c->emitters);
 	}
 	nodeEditor.reset(true);
+	penEditor.reset();
 	seenPicks = emitters.pickCount(); // lo elegido en la otra composición no cuenta aquí
 	pendingPick = 0;
 	timelineEditor.reset();
@@ -1081,13 +1083,35 @@ void ofApp::drawViewer() {
 	if (comp) {
 		// Dónde se ve cada punto de la composición: en la imagen tal cual, en la equirectangular o en la esfera.
 		const gv::ViewMap map = viewerMap(imageMin, size);
+		const ImVec2 imageMax(imageMin.x + size.x, imageMin.y + size.y);
 		// Trayectoria del emisor seleccionado (debajo de los gizmos).
-		if (showOverlays) drawMotionPath(*comp, map, imageMin, ImVec2(imageMin.x + size.x, imageMin.y + size.y));
-		// Emisores: gizmos, clics y atajos (Mayús+A, G, Mayús+D, X, H, Alt+H) con el ratón sobre el visor.
+		if (showOverlays) drawMotionPath(*comp, map, imageMin, imageMax);
 		const bool canEdit = hovered && !viewPanning && !sphereOrbiting;
-		if (emitters.viewer(comp->emitters, imageMin, size, canEdit, showOverlays, shownView == ViewFlat ? nullptr : &map)) markChanged();
+		// Recorrido pluma seleccionado: su trazo se edita en el visor, como con la Pluma de After Effects. Se queda con
+		// los clics sobre la imagen (va antes que los emisores, que mientras tanto no se tocan).
+		gv::Node* pen = showOverlays ? activePenNode(*comp) : nullptr;
+		if (pen) {
+			if (penEditor.update(*pen, map, outputAspect(), imageMin, size, canEdit)) markChanged();
+			const std::string msg = penEditor.takeMessage();
+			if (!msg.empty()) setStatus(msg);
+			if (penEditor.takeExit()) nodeEditor.clearSelection();
+		}
+		// Emisores: gizmos, clics y atajos (Mayús+A, G, Mayús+D, X, H, Alt+H) con el ratón sobre el visor.
+		if (emitters.viewer(comp->emitters, imageMin, size, canEdit && !pen, showOverlays, shownView == ViewFlat ? nullptr : &map)) markChanged();
+		if (pen) {
+			// Encima de los emisores: el trazo, sus puntos y dónde va ahora (lo que dan las salidas del nodo).
+			gv::CompNodeHost host(*comp, emitters, outputAspect(), activeFluid);
+			gv::NodeEval ev(comp->graph, nodeTypes, evalContext(), &host);
+			gv::PenSample marker;
+			marker.valid = !gv::readPenPath(*pen).points.empty();
+			marker.pos = { ev.output(*pen, 0).x, ev.output(*pen, 1).x };
+			marker.angle = ev.output(*pen, 2).x;
+			const ImVec2 clipMin(std::max(imageMin.x, content.x), std::max(imageMin.y, content.y));
+			const ImVec2 clipMax(std::min(imageMax.x, content.x + avail.x), std::min(imageMax.y, content.y + avail.y));
+			penEditor.draw(*pen, map, clipMin, clipMax, marker);
+		}
 		// I: keyframe de posición del emisor seleccionado (Alt+I lo quita), como I en el visor de Blender.
-		if (hovered && !io.WantTextInput && !emitters.busy()) {
+		if (hovered && !pen && !io.WantTextInput && !emitters.busy()) {
 			const bool add = ImGui::IsKeyChordPressed(ImGuiKey_I);
 			const bool remove = ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_I);
 			if (add || remove) {

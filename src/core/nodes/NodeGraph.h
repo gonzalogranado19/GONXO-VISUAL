@@ -56,6 +56,7 @@ struct Node {
 	bool muted = false;                        // M: lo que conecta deja de actuar
 	bool collapsed = false;                    // H: solo la cabecera
 	uint32_t bound = 0;                        // Emisor: semilla del emisor que representa
+	std::vector<float> data;                   // datos propios del nodo (los puntos del Recorrido pluma)
 
 	int option(const OptionDef& o) const;
 	int option(const std::string& key, int def) const;
@@ -111,7 +112,7 @@ using NodeEvalFn = std::function<void(const EvalContext& ctx, const Node& node,
 struct NodeType {
 	std::string key;          // se guarda en el proyecto: no cambiarlo
 	std::string label;
-	std::string category;     // Entrada, Control, Conversor, Color, Generador, Efectos, Composición, Opciones de salida
+	std::string category;     // Entrada, Control, Animación, Conversor, Color, Generador, Efectos, Composición, Opciones de salida
 	std::string help;
 	std::vector<SocketDef> inputs, outputs;
 	std::vector<OptionDef> options;

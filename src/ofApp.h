@@ -9,6 +9,7 @@
 #include "modules/fluid/EmitterEditor.h"
 #include "modules/fluid/FluidNodes.h"
 #include "modules/fluid/FluidSim.h"
+#include "modules/path/PenPath.h"
 #include "modules/sphere/SphereRender.h"
 
 #include <deque>
@@ -45,6 +46,8 @@ private:
 	void drawFluidProperties(gv::Composition& c, bool& changed);
 	void drawOutputNodeProperties(gv::Composition& c, const gv::Node& n, bool& changed);
 	void drawNodeProperties(gv::Composition& c, int nodeId, bool& changed); // los demás: sus opciones y entradas
+	// Nodo Recorrido pluma activo de la composición abierta (su trazo se edita en el visor), o nullptr.
+	gv::Node* activePenNode(gv::Composition& c);
 	// Un emisor elegido en el visor o en la lista pasa a ser el nodo activo (lo que enseña Propiedades).
 	void syncEmitterPick(gv::Composition& c);
 	void drawGeneralProperties(bool& changed);                     // composición general abierta
@@ -152,6 +155,7 @@ private:
 	ofxImGui::Gui gui;
 	gv::ProjectData project;
 	gv::EmitterEditor emitters;
+	gv::PenPathEditor penEditor; // el trazo del Recorrido pluma seleccionado, en el visor
 	gv::NodeRegistry nodeTypes;
 	gv::NodeEditor nodeEditor;
 	gv::TimelineEditor timelineEditor;

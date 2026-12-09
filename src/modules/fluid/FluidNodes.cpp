@@ -3,6 +3,7 @@
 #include "core/Ui.h"
 #include "core/anim/AnimUi.h"
 #include "core/nodes/CoreNodes.h"
+#include "modules/path/PenPath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -628,6 +629,7 @@ const NodeRegistry& compNodeRegistry() {
 	static const NodeRegistry reg = [] {
 		NodeRegistry r;
 		r.add(coreNodeTypes());
+		r.add(animationNodeTypes());
 		r.add(fluidNodeTypes());
 		return r;
 	}();
@@ -1806,6 +1808,21 @@ std::vector<NodeHost::AddEntry> CompNodeHost::addEntries() {
 			activeFluid = c.fluids.back().id;
 			message = c.fluids.back().name + " añadido. Conecta emisores a su entrada «Emisores» (o elige el Fluido de cada "
 				"emisor en Propiedades).";
+			return id;
+		} });
+	// Animación: el Recorrido pluma sale con dos keyframes de Progreso (0 % al principio del área de trabajo y 100 %
+	// al final), para que en cuanto tenga trazo ya se mueva.
+	entries.push_back({ "Animación", "Recorrido pluma",
+		"Un trazo que dibujas en el visor (como la Pluma de After Effects) y un punto que lo recorre. Conecta sus salidas "
+		"Posición X y Posición Y a las de un Emisor para que vaya por el trazo.",
+		[this](NodeGraph& g, glm::vec2 p) {
+			const int id = g.add("penPath", p).id;
+			const Timeline& t = c.timeline;
+			const std::string path = nodePath(id, "progress");
+			c.animation.setKey(path, t.workStart, NodeValue(0.0f));
+			c.animation.setKey(path, std::max(t.workEnd, t.workStart + 1), NodeValue(100.0f));
+			message = "Recorrido pluma: haz clic en el visor para poner los puntos del trazo y conecta Posición X / Y a las "
+				"de un Emisor.";
 			return id;
 		} });
 	for (const auto& k : emitterAddKinds()) {
