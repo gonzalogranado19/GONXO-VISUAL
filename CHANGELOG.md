@@ -5,6 +5,21 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 
 ## [Sin publicar]
 
+### Añadido
+- Nueva sección **Efectos** en el menú Añadir del panel Nodos, con dos nodos:
+- **Explosión**: conecta su salida a la Apertura de un Emisor (sección Chorro) y cada disparo, gota o chorro sale
+  en muchos rayos a la vez, en todas las direcciones (Apertura 360°) o en abanico. Ajustes: Rayos (3 a 48),
+  Apertura, Onda expansiva (el empujón hacia fuera que aparta el líquido de alrededor) e Irregularidad (cada rayo
+  con su dirección, su fuerza y su largo). Con Disparo único es una sola explosión en su Momento; con Disparos, una
+  cada Separación; con Gotas, un anillo de gotas; con Chorro continuo, un aspersor de chorros finos. Con color Al
+  azar cada rayo tiene su color y con Rueda los rayos dan la vuelta a la rueda. En el visor, el emisor enseña sus
+  rayos, y en Propiedades se avisa de cuántos salen. La Cometa no explota.
+- **Colisión**: el líquido de lo que conectes choca en vez de atravesarse: se frena, se aparta y se abre de lado.
+  Conecta dos o más Emisores a «Emisores» (aunque estén en Fluidos distintos) o la Imagen de dos o más Fluidos a
+  «Fluidos» (choca todo su líquido). Fuerza: 0 = se atraviesan, 1 = chocan, más = además se apartan con más fuerza.
+  Hasta 4 nodos Colisión por composición y 4 emisores que chocan por Fluido. El resultado es el mismo en cada
+  fotograma, también al exportar.
+
 ## [0.9.0] - 2026-12-07
 
 Salida equirectangular para pantallas esféricas, vídeos 360° y cúpulas, con vista de la esfera en 3D en el visor.

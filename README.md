@@ -99,6 +99,15 @@ Nodos (panel debajo del visor, con el ratón encima, como en Blender):
 Ejemplo: Mayús+A → «Oscilador», y arrastra su salida «Valor» hasta Fluido › Resplandor › Intensidad: el
 resplandor late. Lo que mueve un nodo sale en morado en Propiedades.
 
+Efectos (Mayús+A › **Efectos**):
+- **Explosión**: arrastra su salida hasta la **Apertura** de un Emisor (sección Chorro). Cada disparo sale en
+  muchos rayos a la vez, en todas las direcciones: Rayos, Apertura (360° = todo alrededor; menos = abanico), Onda
+  expansiva e Irregularidad. Con Disparo único es una explosión en su Momento; con Gotas, un anillo de gotas; con
+  Chorro continuo, un aspersor.
+- **Colisión**: conecta a «Emisores» la salida de dos o más emisores (o a «Fluidos» la Imagen de dos o más
+  Fluidos) y su líquido choca en vez de atravesarse. Los emisores siguen conectados también a su Fluido. Fuerza
+  0 = se atraviesan; 1 = chocan; más = se apartan con más fuerza.
+
 Tipos de emisor (en Propiedades › Tipo, o en su nodo; cambiarlo conserva posición, color, keyframes y cables):
 **Gotas** sueltas sin parar; **Chorro continuo**, que sale seguido desde «Empieza a los» durante «Duración»
 (0 = sin fin); **Disparos**, uno cada «Separación» segundos; **Disparo único**, en su «Momento», con su Fuerza

@@ -73,6 +73,8 @@ otro nodo (un oscilador mueve un color o un tamaño). La escena se evalúa una v
 | Rampa de color | Aspecto | Degradado como el ColorRamp de Blender |
 | Mezclar | Composición | Une dos imágenes con modos de fusión |
 | Desenfoque / Glow | Efecto | Postprocesado básico |
+| Explosión | Efectos | En la Apertura de un Emisor: cada disparo sale en muchos rayos a la vez (hecho) |
+| Colisión | Efectos | El líquido de los Emisores o Fluidos conectados choca en vez de atravesarse (hecho) |
 | Salida | Opciones de salida | Lo que se ve en el visor y lo que se renderiza |
 | Salida equirectangular | Opciones de salida | La composición puesta en una esfera: imagen 2:1 para pantallas esféricas, 360° y cúpulas (hecho) |
 | Ambilight | Salida | Lee zonas de la imagen y envía el color a los LEDs |
@@ -85,6 +87,17 @@ grupos (Ctrl+G) y ver la salida de un nodo (Ctrl+Mayús+clic). Desde la v0.5, lo
 emisores se animan también con keyframes (rombo o I en Propiedades). **En la v0.7** (`docs/plan-v0.7.md`) una
 composición puede tener varios nodos Fluido, cada uno con su estilo y sus emisores, y existe **Mezclar imágenes**
 (Normal, Añadir, Pantalla, Multiplicar, Aclarar y Opacidad) para combinarlos antes de la Salida, que tiene el fondo.
+
+**Efectos (después de la v0.9):** sección «Efectos» del menú Añadir, sin cambio de formato (son nodos normales).
+**Explosión** se conecta a la Apertura de un Emisor (un cable directo); su salida lleva la Apertura y, además, el
+emisor recibe Rayos (3-48), Onda expansiva e Irregularidad. Cada tipo de emisor la usa a su manera: Disparo único y
+Disparos sueltan todos los rayos a la vez y cada uno avanza como un disparo; Gotas, un anillo de gotas; Chorro
+continuo, un aspersor de chorros finos (repartiéndose el líquido para que no se sature). La Cometa no explota.
+**Colisión** hace que el líquido de lo conectado choque: cada Fluido guarda, a la resolución de la simulación, lo
+que lleva de cada emisor que choca (hasta 4 por Fluido) o usa su tinta entera (entrada «Fluidos»); antes de cada
+paso se suma lo de todos los Fluidos de la composición y cada cuerpo deja de avanzar hacia el líquido de los otros
+de su grupo y se aparta con un empujón acotado (estable con cualquier Fuerza). Hasta 4 nodos Colisión (grupos) por
+composición. Pendiente: que el choque pinte (salpicaduras o mezcla de color en el borde) y Colisión con máscaras.
 
 ## Línea de tiempo
 

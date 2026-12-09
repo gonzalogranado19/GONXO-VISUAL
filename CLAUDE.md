@@ -102,4 +102,12 @@ Plano en la esfera, Domo; rutas de animación "sphere.<clave>"). Pases de GPU en
 la esfera (también la general, `GeneralComp::equirect`). Visor: `viewMode` Plano / Equirectangular / Esfera
 (`SphereCamera`); los gizmos de emisores usan un `ViewMap` (EmitterEditor) para ir sobre la esfera.
 `FluidParams::wrapX` («Unir bordes»): texturas en REPEAT horizontal y sin paredes a los lados.
+Explosión y Colisión (rama `feature/explosion-colision`, sale de `main`, sin cambio de formato): categoría de nodos
+«Efectos». Explosión: `evaluateComp` mira si la Apertura de un emisor viene directa de un nodo "explosion" y rellena
+`Emitter::burstRays/burstShock/burstIrregularity` (no se guardan); `FluidSim` lo usa en `burstDrops`, `startBurst` +
+`advanceRays` (rayos como disparos) y en `emitStream`; la onda es `shockwave` (splat con `radial`). Colisión: cada nodo
+"collision" es un grupo (hasta 4); `FluidLive::collision` (`FluidCollision`) dice qué emisor va en qué canal de
+`FluidSim::bodies` (tinta de cada emisor que choca, advectada como la tinta) y si el Fluido entero choca.
+`CompPlayer::step` suma los cuerpos de todos en `collisionTotal` (`addBodies`) antes de avanzar cada Fluido, y el pase
+`kCollide` frena y aparta cada cuerpo del resto de su grupo (lo propio se lee a la resolución del total).
 **Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, transformar capas, ambilight o audio).
