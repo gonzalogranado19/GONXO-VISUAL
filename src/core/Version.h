@@ -25,5 +25,7 @@ constexpr const char* kVersion = "0.9.0";
 // 9 = Salida equirectangular (nodo "outputEquirect" en lugar de "output"; "sphere" en cada composición con la
 //     forma y los ajustes de la esfera; "equirect" y "sphereResolution" en la general; "wrapX" en los Fluidos).
 //     Sin ellos, los valores por defecto: los proyectos anteriores se abren igual, sin convertir nada.
-constexpr int kProjectFormat = 9;
+// 10 = Recorrido pluma y Editor de gráficas ("data" en los nodos con los puntos del trazo; "in" / "out" en los
+//     keyframes con las asas puestas a mano). Sin ellos, como antes: los proyectos anteriores se abren igual.
+constexpr int kProjectFormat = 10;
 }

@@ -43,6 +43,9 @@
     <Filter Include="src\modules\fluid">
       <UniqueIdentifier>{F6758661-1A56-5FE2-8963-96CB75CB6514}</UniqueIdentifier>
     </Filter>
+    <Filter Include="src\modules\path">
+      <UniqueIdentifier>{5B58AEE0-D4C1-5138-8B7C-6CA66F771412}</UniqueIdentifier>
+    </Filter>
     <Filter Include="src\modules\sphere">
       <UniqueIdentifier>{6539CBC7-063B-565B-8ECD-CAE835D5DF43}</UniqueIdentifier>
     </Filter>
@@ -104,6 +107,9 @@
     </ClCompile>
     <ClCompile Include="src\modules\fluid\FluidSim.cpp">
       <Filter>src\modules\fluid</Filter>
+    </ClCompile>
+    <ClCompile Include="src\modules\path\PenPath.cpp">
+      <Filter>src\modules\path</Filter>
     </ClCompile>
     <ClCompile Include="src\modules\sphere\SphereRender.cpp">
       <Filter>src\modules\sphere</Filter>
@@ -229,6 +235,9 @@
     </ClInclude>
     <ClInclude Include="src\modules\fluid\FluidSim.h">
       <Filter>src\modules\fluid</Filter>
+    </ClInclude>
+    <ClInclude Include="src\modules\path\PenPath.h">
+      <Filter>src\modules\path</Filter>
     </ClInclude>
     <ClInclude Include="src\modules\sphere\SphereRender.h">
       <Filter>src\modules\sphere</Filter>

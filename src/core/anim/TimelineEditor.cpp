@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <map>
 
 namespace gv {
 
@@ -57,6 +59,36 @@ void drawEye(ImDrawList* dl, ImVec2 c, float s, bool open, ImU32 col) {
 		dl->PathBezierCubicCurveTo(ImVec2(c.x - w * 0.5f, c.y + h * 1.1f), ImVec2(c.x + w * 0.5f, c.y + h * 1.1f), ImVec2(c.x + w, c.y - h * 0.3f));
 		dl->PathStroke(col, ImDrawFlags_None, 1.5f);
 	}
+}
+
+// Editor de gráficas: color de cada curva (los números, por turno; los colores, rojo, verde y azul).
+ImU32 curveColor(int index) {
+	static const float c[][3] = { { 0.95f, 0.47f, 0.42f }, { 0.52f, 0.85f, 0.42f }, { 0.42f, 0.66f, 1.0f },
+		{ 0.96f, 0.8f, 0.35f }, { 0.8f, 0.52f, 0.96f }, { 0.4f, 0.86f, 0.86f } };
+	const auto& k = c[index % 6];
+	return rgba(k[0], k[1], k[2]);
+}
+
+ImU32 channelColor(int channel) {
+	return channel == 0 ? rgba(0.95f, 0.35f, 0.35f) : channel == 1 ? rgba(0.4f, 0.88f, 0.4f) : rgba(0.4f, 0.6f, 1.0f);
+}
+
+// Un canal de un valor: -1 = un número (los tres iguales), 0..2 = r, g, b.
+float channelOf(const NodeValue& v, int channel) {
+	return channel < 0 ? v.x : v[channel];
+}
+
+void setChannel(NodeValue& v, int channel, float x) {
+	if (channel < 0) v = NodeValue(x);
+	else v[channel] = x;
+}
+
+// Paso «redondo» (1, 2, 5, 10...) para las líneas del valor.
+double niceStep(double raw) {
+	if (!(raw > 0.0) || !std::isfinite(raw)) return 1.0;
+	const double p = std::pow(10.0, std::floor(std::log10(raw)));
+	const double f = raw / p;
+	return (f <= 1.0 ? 1.0 : f <= 2.0 ? 2.0 : f <= 5.0 ? 5.0 : 10.0) * p;
 }
 
 // Botones de la cabecera, como los de After Effects: |<  <|  >  |>  >|
@@ -241,11 +273,12 @@ bool TimelineEditor::setInterpolation(Animation& a, int mode) {
 		Track* t = a.track(k.first);
 		Keyframe* kf = t ? t->find(k.second) : nullptr;
 		if (!kf) continue;
+		// Lineal y suavizado dejan las asas como salen de ellos (se olvida lo cambiado en el Editor de gráficas).
 		switch (mode) {
-		case 0: kf->easeIn = kf->easeOut = kf->hold = false; break;
-		case 1: kf->easeIn = kf->easeOut = true; kf->hold = false; break;
-		case 2: kf->easeIn = true; break;
-		case 3: kf->easeOut = true; kf->hold = false; break;
+		case 0: kf->easeIn = kf->easeOut = kf->hold = kf->customIn = kf->customOut = false; break;
+		case 1: kf->easeIn = kf->easeOut = true; kf->hold = kf->customIn = kf->customOut = false; break;
+		case 2: kf->easeIn = true; kf->customIn = false; break;
+		case 3: kf->easeOut = true; kf->hold = kf->customOut = false; break;
 		case 4: kf->hold = !allHold; break;
 		default: break;
 		}
@@ -264,6 +297,88 @@ bool TimelineEditor::deleteSelection(Animation& a) {
 	selection.clear();
 	message = std::to_string(n) + (n == 1 ? " keyframe borrado" : " keyframes borrados");
 	return n > 0;
+}
+
+void TimelineEditor::toggleGraph(const Animation& a) {
+	graph = !graph;
+	if (!graph) {
+		message = "Línea de tiempo: keyframes";
+		return;
+	}
+	// Se ven las curvas de lo seleccionado (sin selección, todas), como en After Effects.
+	graphPaths.clear();
+	for (const auto& k : selection) graphPaths.insert(k.first);
+	const size_t n = graphPaths.empty() ? a.tracks.size() : graphPaths.size();
+	message = "Editor de gráficas: " + std::to_string(n) + (n == 1 ? " curva" : " curvas")
+		+ ". Arrastra los puntos y sus asas para cambiar cómo acelera y frena; Mayús+F3 vuelve a los keyframes";
+}
+
+void TimelineEditor::shiftValues(Animation& a, float delta, int channel, const AnimHost& host) {
+	if (delta == 0.0f) return;
+	for (const auto& k : selection) {
+		Track* t = a.track(k.first);
+		Keyframe* kf = t ? t->find(k.second) : nullptr;
+		if (!kf) continue;
+		if (host.isColor(k.first)) {
+			if (channel >= 0) kf->value[channel] += delta;
+		} else {
+			kf->value = NodeValue(kf->value.x + delta);
+		}
+	}
+}
+
+void TimelineEditor::dragHandle(Animation& a, double frame, double value, bool keepAligned) {
+	a = dragAnim;
+	Track* t = a.track(graphKey.first);
+	if (!t) return;
+	const auto it = std::find_if(t->keys.begin(), t->keys.end(), [&](const Keyframe& k) { return k.frame == graphKey.second; });
+	if (it == t->keys.end()) return;
+	const size_t i = size_t(it - t->keys.begin());
+	Keyframe& k = t->keys[i];
+	const int ch = graphChannel;
+	const float kv = channelOf(k.value, ch);
+	if (graphOut) {
+		if (i + 1 >= t->keys.size()) return;
+		const Keyframe& next = t->keys[i + 1];
+		const double span = double(next.frame - k.frame);
+		if (span <= 0.0) return;
+		// Largo del asa: de un 1 % del tramo hasta el keyframe siguiente; inclinación: hacia el ratón.
+		const double dx = std::clamp(frame - k.frame, span * 0.01, span);
+		const float s = float((value - kv) / dx);
+		NodeValue slope = outHandle(k, next).slope;
+		setChannel(slope, ch, s);
+		k.customOut = true;
+		k.influenceOut = float(dx / span);
+		k.slopeOut = slope;
+		if (keepAligned && i > 0) {
+			const KeyHandle other = inHandle(t->keys[i - 1], k);
+			NodeValue o = other.slope;
+			setChannel(o, ch, s);
+			k.customIn = true;
+			k.influenceIn = other.influence;
+			k.slopeIn = o;
+		}
+	} else {
+		if (i == 0) return;
+		const Keyframe& prev = t->keys[i - 1];
+		const double span = double(k.frame - prev.frame);
+		if (span <= 0.0) return;
+		const double dx = std::clamp(k.frame - frame, span * 0.01, span);
+		const float s = float((kv - value) / dx);
+		NodeValue slope = inHandle(prev, k).slope;
+		setChannel(slope, ch, s);
+		k.customIn = true;
+		k.influenceIn = float(dx / span);
+		k.slopeIn = slope;
+		if (keepAligned && i + 1 < t->keys.size()) {
+			const KeyHandle other = outHandle(k, t->keys[i + 1]);
+			NodeValue o = other.slope;
+			setChannel(o, ch, s);
+			k.customOut = true;
+			k.influenceOut = other.influence;
+			k.slopeOut = o;
+		}
+	}
 }
 
 void TimelineEditor::selectAll(const Animation& a) {
@@ -298,6 +413,12 @@ void TimelineEditor::header(Timeline& t, Animation& a, Transport& tr, bool& chan
 	ImGui::SameLine();
 	ImGui::AlignTextToFramePadding();
 	ImGui::TextDisabled("%.2f s  ·  %d fps", t.seconds(tr.frame), t.fps);
+	ImGui::SameLine();
+	if (graph) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+	if (ImGui::Button("Gráficas")) toggleGraph(a);
+	if (graph) ImGui::PopStyleColor();
+	tooltip("Editor de gráficas (Mayús+F3): la curva de cada parámetro animado, para cambiar cómo acelera y frena entre "
+		"keyframes. También con el clic derecho sobre los keyframes seleccionados.");
 	if (tr.calculating) {
 		ImGui::SameLine();
 		ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Calculando...");
@@ -390,9 +511,10 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 	areaX1 = bodyMax.x - 8.0f;
 	if (pxPerFrame <= 0.0) fit(t);
 
-	// Filas: primero las capas (composición general), después los parámetros animados.
+	// Filas: primero las capas (composición general), después los parámetros animados. En el Editor de gráficas,
+	// solo los parámetros.
 	std::vector<Row> rows;
-	if (layers) {
+	if (layers && !graph) {
 		for (const auto& l : *layers->list) {
 			Row r;
 			r.kind = RowKind::Layer;
@@ -437,9 +559,125 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 	const Row* hoverRow = rowIndex >= 0 && rowIndex < int(rows.size()) ? &rows[rowIndex] : nullptr;
 	const float keyR = std::floor(rowH * 0.30f);
 
+	// Editor de gráficas: las curvas que se ven (cada canal de un color es una), su escala vertical y lo que hay bajo
+	// el ratón (un asa de un keyframe seleccionado o un keyframe).
+	struct Curve {
+		const Track* track = nullptr;
+		int channel = -1; // -1 = número; 0..2 = r, g, b
+		ImU32 color = 0;
+	};
+	std::vector<Curve> curves;
+	std::map<std::string, ImU32> curveColors;
+	const float gy0 = rowsY0 + 12.0f, gy1 = std::max(bodyMax.y - 12.0f, rowsY0 + 24.0f);
+	// Se hace dos veces: antes de atender el ratón y antes de dibujar (al arrastrar cambian las pistas).
+	const auto buildCurves = [&]() {
+		curves.clear();
+		curveColors.clear();
+		if (!graph) return;
+		std::vector<const Track*> shown;
+		for (const auto& tk : a.tracks) {
+			if (!tk.keys.empty() && (graphPaths.empty() || graphPaths.count(tk.path))) shown.push_back(&tk);
+		}
+		std::stable_sort(shown.begin(), shown.end(),
+			[&](const Track* x, const Track* y) { return host.order(x->path) < host.order(y->path); });
+		int index = 0;
+		for (const Track* tk : shown) {
+			if (host.isColor(tk->path)) {
+				for (int ch = 0; ch < 3; ++ch) curves.push_back({ tk, ch, channelColor(ch) });
+				curveColors[tk->path] = rgba(0.9f, 0.9f, 0.9f);
+			} else {
+				curves.push_back({ tk, -1, curveColor(index) });
+				curveColors[tk->path] = curveColor(index);
+				++index;
+			}
+		}
+		// Escala vertical: lo que ocupan las curvas, con un margen. Quieta mientras se arrastra.
+		if (drag != Drag::GraphKeys && drag != Drag::GraphHandle) {
+			double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+			for (const auto& c : curves) {
+				const auto& keys = c.track->keys;
+				const int f0 = keys.front().frame, f1 = keys.back().frame;
+				const int n = std::clamp(f1 - f0, 1, 240);
+				for (int s = 0; s <= n; ++s) {
+					const double v = channelOf(c.track->evaluate(f0 + double(f1 - f0) * s / n), c.channel);
+					lo = std::min(lo, v);
+					hi = std::max(hi, v);
+				}
+			}
+			if (!std::isfinite(lo) || !std::isfinite(hi)) {
+				lo = 0.0;
+				hi = 1.0;
+			}
+			if (hi - lo < 1e-6) {
+				const double mid = 0.5 * (lo + hi), r = std::max(0.5, std::abs(mid) * 0.25);
+				lo = mid - r;
+				hi = mid + r;
+			}
+			const double pad = (hi - lo) * 0.08;
+			graphLo = lo - pad;
+			graphHi = hi + pad;
+		}
+	};
+	buildCurves();
+	const auto valueToY = [&](double v) { return float(gy1 - (v - graphLo) / (graphHi - graphLo) * (gy1 - gy0)); };
+	const auto yToValue = [&](float y) { return graphLo + double(gy1 - y) / double(gy1 - gy0) * (graphHi - graphLo); };
+	// Punto donde acaba un asa (salida o entrada) de un keyframe, en pantalla. false si ese lado no tiene asa.
+	const auto handlePoint = [&](const Track& tk, size_t i, int ch, bool out, ImVec2& p) {
+		const Keyframe& k = tk.keys[i];
+		if (out) {
+			if (i + 1 >= tk.keys.size() || k.hold) return false;
+			const Keyframe& next = tk.keys[i + 1];
+			const KeyHandle h = outHandle(k, next);
+			const double dx = h.influence * double(next.frame - k.frame);
+			p = ImVec2(frameToX(k.frame + dx), valueToY(channelOf(k.value, ch) + channelOf(h.slope, ch) * dx));
+		} else {
+			if (i == 0 || tk.keys[i - 1].hold) return false;
+			const Keyframe& prev = tk.keys[i - 1];
+			const KeyHandle h = inHandle(prev, k);
+			const double dx = h.influence * double(k.frame - prev.frame);
+			p = ImVec2(frameToX(k.frame - dx), valueToY(channelOf(k.value, ch) - channelOf(h.slope, ch) * dx));
+		}
+		return true;
+	};
+	struct GraphHit {
+		int kind = 0; // 0 nada, 1 keyframe, 2 asa
+		KeyRef key;
+		int channel = -1;
+		bool out = false;
+	};
+	GraphHit ghit;
+	if (graph && hovered && inArea && m.y >= rowsY0) {
+		const auto dist = [&](const ImVec2& p) { return std::hypot(p.x - m.x, p.y - m.y); };
+		for (const auto& c : curves) {
+			for (size_t i = 0; i < c.track->keys.size() && ghit.kind == 0; ++i) {
+				const KeyRef ref { c.track->path, c.track->keys[i].frame };
+				if (!selection.count(ref)) continue;
+				for (bool out : { true, false }) {
+					ImVec2 p;
+					if (handlePoint(*c.track, i, c.channel, out, p) && dist(p) <= 6.0f) {
+						ghit = { 2, ref, c.channel, out };
+						break;
+					}
+				}
+			}
+		}
+		if (ghit.kind == 0) {
+			float best = 7.0f;
+			for (const auto& c : curves) {
+				for (const auto& k : c.track->keys) {
+					const float d = dist(ImVec2(frameToX(k.frame), valueToY(channelOf(k.value, c.channel))));
+					if (d <= best) {
+						best = d;
+						ghit = { 1, { c.track->path, k.frame }, c.channel, false };
+					}
+				}
+			}
+		}
+	}
+
 	// Keyframe bajo el ratón en la fila (el más cercano, con algo de margen).
 	int hitFrame = -1;
-	if (hoverRow && inArea) {
+	if (hoverRow && inArea && !graph) {
 		float best = keyR + 3.0f;
 		for (int f : rowFrames(a, *hoverRow)) {
 			const float d = std::abs(frameToX(f) - m.x);
@@ -540,6 +778,49 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 				selection.clear();
 				if (doubleClick) layers->openComp = hoverLayer->comp;
 			}
+		} else if (graph && inArea && m.y >= rowsY0) {
+			// Editor de gráficas: un asa (cambia la curva), un keyframe (se mueve en el tiempo y en el valor) o un
+			// rectángulo de selección.
+			if (ghit.kind == 2) {
+				drag = Drag::GraphHandle;
+				dragAnim = a;
+				dragMoved = false;
+				graphKey = ghit.key;
+				graphOut = ghit.out;
+				graphChannel = ghit.channel;
+				// Las asas siguen en línea si ya lo estaban (curva suave), salvo con Alt.
+				graphAligned = false;
+				if (const Track* tk = a.track(ghit.key.first)) {
+					const auto it = std::find_if(tk->keys.begin(), tk->keys.end(), [&](const Keyframe& k) { return k.frame == ghit.key.second; });
+					const size_t i = size_t(it - tk->keys.begin());
+					if (it != tk->keys.end() && i > 0 && i + 1 < tk->keys.size() && !tk->keys[i - 1].hold && !it->hold) {
+						const float si = channelOf(inHandle(tk->keys[i - 1], *it).slope, ghit.channel);
+						const float so = channelOf(outHandle(*it, tk->keys[i + 1]).slope, ghit.channel);
+						graphAligned = std::abs(si - so) <= 1e-4f * std::max({ 1.0f, std::abs(si), std::abs(so) });
+					}
+				}
+			} else if (ghit.kind == 1) {
+				const bool sel = selection.count(ghit.key) > 0;
+				if (io.KeyShift) {
+					if (sel) selection.erase(ghit.key);
+					else selection.insert(ghit.key);
+				} else if (!sel) {
+					selection.clear();
+					selection.insert(ghit.key);
+				}
+				drag = Drag::GraphKeys;
+				dragAnim = a;
+				dragSelection = selection;
+				dragDelta = 0;
+				dragMoved = false;
+				dragX = m.x;
+				dragY = m.y;
+				graphChannel = ghit.channel;
+			} else {
+				if (!io.KeyShift) selection.clear();
+				drag = Drag::Box;
+				boxStart = m;
+			}
 		} else if (inArea && m.y >= rowsY0) {
 			const std::vector<KeyRef> keys = hoverRow && hitFrame >= 0 ? keysAt(a, *hoverRow, hitFrame) : std::vector<KeyRef>();
 			if (!keys.empty()) {
@@ -581,6 +862,20 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 					}
 				}
 				changed = true;
+			} else if (graph) {
+				// Editor de gráficas: el nombre elige qué curvas se ven (Mayús: añade o quita; Resumen: todas).
+				if (hoverRow->kind == RowKind::Summary) {
+					graphPaths.clear();
+				} else if (hoverRow->kind == RowKind::Track) {
+					if (io.KeyShift) {
+						if (graphPaths.empty()) {
+							for (const auto& tk : a.tracks) graphPaths.insert(tk.path);
+						}
+						if (!graphPaths.erase(hoverRow->path)) graphPaths.insert(hoverRow->path);
+					} else {
+						graphPaths = { hoverRow->path };
+					}
+				}
 			} else {
 				// Nombre: selecciona todos sus keyframes (Mayús: los añade).
 				if (!io.KeyShift) selection.clear();
@@ -665,13 +960,53 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 				dragMoved = true;
 			}
 			break;
+		case Drag::GraphKeys:
+			// Editor de gráficas: los keyframes seleccionados se mueven en el tiempo y en el valor (Mayús: solo en
+			// la dirección en que más se ha movido el ratón).
+			if (dragMoved || ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f)) {
+				dragMoved = true;
+				float px = m.x - dragX, py = m.y - dragY;
+				if (io.KeyShift) {
+					if (std::abs(px) > std::abs(py)) py = 0.0f;
+					else px = 0.0f;
+				}
+				int d = int(std::lround(px / pxPerFrame));
+				int minFrame = 1 << 30;
+				for (const auto& k : dragSelection) minFrame = std::min(minFrame, k.second);
+				if (!dragSelection.empty()) d = std::max(d, -minFrame);
+				dragDelta = d;
+				moveSelection(a, d);
+				shiftValues(a, float(yToValue(dragY + py) - yToValue(dragY)), graphChannel, host);
+				changed = true;
+			}
+			break;
+		case Drag::GraphHandle:
+			// Asa: su largo dice cuánto dura la aceleración o el frenado; su inclinación, la velocidad. Las dos asas
+			// de un keyframe siguen en línea (curva suave) salvo con Alt, que las separa.
+			if (dragMoved || ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1.0f)) {
+				dragMoved = true;
+				dragHandle(a, xToFrame(m.x), yToValue(m.y), graphAligned && !io.KeyAlt);
+				changed = true;
+			}
+			break;
 		default:
 			break;
 		}
 	}
+	buildCurves(); // las pistas pueden haber cambiado al arrastrar
 	// Al soltar.
 	if (drag != Drag::None && !active) {
-		if (drag == Drag::Box) {
+		if (drag == Drag::Box && graph) {
+			// Editor de gráficas: los puntos de las curvas que quedan dentro.
+			const ImVec2 b0(std::min(boxStart.x, m.x), std::min(boxStart.y, m.y));
+			const ImVec2 b1(std::max(boxStart.x, m.x), std::max(boxStart.y, m.y));
+			for (const auto& c : curves) {
+				for (const auto& k : c.track->keys) {
+					const float x = frameToX(k.frame), y = valueToY(channelOf(k.value, c.channel));
+					if (x >= b0.x && x <= b1.x && y >= b0.y && y <= b1.y) selection.insert({ c.track->path, k.frame });
+				}
+			}
+		} else if (drag == Drag::Box) {
 			const ImVec2 b0(std::min(boxStart.x, m.x), std::min(boxStart.y, m.y));
 			const ImVec2 b1(std::max(boxStart.x, m.x), std::max(boxStart.y, m.y));
 			for (int i = 0; i < int(rows.size()); ++i) {
@@ -685,6 +1020,8 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 			}
 		} else if (drag == Drag::Keys && dragMoved && dragDelta != 0) {
 			message = "Keyframes movidos " + std::to_string(dragDelta) + " fotogramas";
+		} else if (drag == Drag::GraphHandle && dragMoved) {
+			message = "Curva cambiada (F9 o Lineal en el clic derecho la devuelven a como era)";
 		} else if (dragMoved && (drag == Drag::LayerMove || drag == Drag::LayerIn || drag == Drag::LayerOut)) {
 			if (const Layer* l = findLayer(dragLayer.id)) {
 				message = l->name + ": del fotograma " + std::to_string(l->in) + " al " + std::to_string(l->out)
@@ -726,7 +1063,10 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 
 	// Clic derecho sobre las filas: menú de interpolación.
 	if (hovered && !hoverLayer && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && inArea && m.y >= rowsY0) {
-		if (hoverRow && hitFrame >= 0) {
+		if (graph && ghit.kind == 1 && !selection.count(ghit.key)) {
+			selection.clear();
+			selection.insert(ghit.key);
+		} else if (hoverRow && hitFrame >= 0) {
 			const std::vector<KeyRef> keys = keysAt(a, *hoverRow, hitFrame);
 			const bool allSelected = std::all_of(keys.begin(), keys.end(), [&](const KeyRef& k) { return selection.count(k) > 0; });
 			if (!allSelected) {
@@ -746,6 +1086,8 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 		if (ImGui::MenuItem("Suavizado de entrada", "Mayús+F9", false, any)) changed |= setInterpolation(a, 2);
 		if (ImGui::MenuItem("Suavizado de salida", "Ctrl+Mayús+F9", false, any)) changed |= setInterpolation(a, 3);
 		if (ImGui::MenuItem("Mantener (Hold)", "Ctrl+Alt+H", false, any)) changed |= setInterpolation(a, 4);
+		ImGui::Separator();
+		if (ImGui::MenuItem(graph ? "Volver a los keyframes" : "Editor de gráficas", "Mayús+F3")) toggleGraph(a);
 		ImGui::Separator();
 		if (ImGui::MenuItem("Borrar", "X", false, any)) changed |= deleteSelection(a);
 		if (ImGui::MenuItem("Seleccionar todo", "A")) selectAll(a);
@@ -787,6 +1129,8 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 			t.workStart = std::min(t.workStart, tr.frame);
 			changed = true;
 			message = "Fin del área de trabajo: fotograma " + std::to_string(tr.frame);
+		} else if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_F3)) {
+			toggleGraph(a);
 		} else if (ImGui::IsKeyChordPressed(ImGuiKey_Home)) {
 			fit(t);
 		}
@@ -848,10 +1192,82 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 			overEndHandle || drag == Drag::WorkEnd ? handleHot : handle, 1.5f);
 	}
 
-	// Filas con los keyframes.
+	// Filas con los keyframes (en el Editor de gráficas, las curvas).
+	buildCurves(); // el menú y los atajos también cambian las pistas
 	dl->PushClipRect(ImVec2(bodyMin.x, rowsY0), bodyMax, true);
 	const ImU32 outline = rgba(0.0f, 0.0f, 0.0f, 0.85f);
-	for (int i = 0; i < int(rows.size()); ++i) {
+	if (graph) {
+		dl->PushClipRect(ImVec2(areaX0, rowsY0), bodyMax, true);
+		// Líneas del valor, con su número a la izquierda (la del cero, más clara).
+		const double vstep = niceStep((graphHi - graphLo) / std::max(1.0, double(gy1 - gy0) / double(fs * 2.5f)));
+		const ImU32 dimText = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+		for (long long n = (long long)std::ceil(graphLo / vstep); double(n) * vstep <= graphHi; ++n) {
+			const double v = double(n) * vstep;
+			const float y = std::floor(valueToY(v)) + 0.5f;
+			dl->AddLine(ImVec2(areaX0, y), ImVec2(bodyMax.x, y), n == 0 ? rgba(1.0f, 1.0f, 1.0f, 0.16f) : rgba(1.0f, 1.0f, 1.0f, 0.06f));
+			char buf[32];
+			std::snprintf(buf, sizeof(buf), "%g", n == 0 ? 0.0 : v);
+			dl->AddText(ImVec2(areaX0 + 4.0f, y - fs - 1.0f), dimText, buf);
+		}
+		const ImU32 keyFill = rgba(0.92f, 0.92f, 0.92f), keySel = rgba(1.0f, 0.68f, 0.22f);
+		for (const auto& c : curves) {
+			const auto& keys = c.track->keys;
+			const float xa = frameToX(keys.front().frame), xb = frameToX(keys.back().frame);
+			const float ya = valueToY(channelOf(keys.front().value, c.channel));
+			const float yb = valueToY(channelOf(keys.back().value, c.channel));
+			// Antes del primer keyframe y después del último, el valor se queda quieto: línea tenue.
+			const ImU32 faint = (c.color & ~IM_COL32_A_MASK) | (ImU32(80) << IM_COL32_A_SHIFT);
+			if (xa > areaX0) dl->AddLine(ImVec2(areaX0, ya), ImVec2(xa, ya), faint, 1.0f);
+			if (xb < bodyMax.x) dl->AddLine(ImVec2(std::max(xb, areaX0), yb), ImVec2(bodyMax.x, yb), faint, 1.0f);
+			// La curva: un punto cada 2 píxeles.
+			const float sx0 = std::max(xa, areaX0), sx1 = std::min(xb, bodyMax.x);
+			if (sx1 > sx0) {
+				std::vector<ImVec2> pts;
+				for (float x = sx0;; x += 2.0f) {
+					const float xx = std::min(x, sx1);
+					pts.push_back(ImVec2(xx, valueToY(channelOf(c.track->evaluate(xToFrame(xx)), c.channel))));
+					if (xx >= sx1) break;
+				}
+				dl->AddPolyline(pts.data(), int(pts.size()), c.color, ImDrawFlags_None, 2.0f);
+			}
+			// Asas de los keyframes seleccionados.
+			for (size_t i = 0; i < keys.size(); ++i) {
+				const KeyRef ref { c.track->path, keys[i].frame };
+				if (!selection.count(ref)) continue;
+				const ImVec2 kp(frameToX(keys[i].frame), valueToY(channelOf(keys[i].value, c.channel)));
+				for (bool out : { false, true }) {
+					ImVec2 hp;
+					if (!handlePoint(*c.track, i, c.channel, out, hp)) continue;
+					const bool hot = drag == Drag::GraphHandle
+						? graphKey == ref && graphOut == out && graphChannel == c.channel
+						: ghit.kind == 2 && ghit.key == ref && ghit.out == out && ghit.channel == c.channel;
+					const float hr = hot ? 4.5f : 3.5f;
+					dl->AddLine(kp, hp, rgba(0.85f, 0.85f, 0.85f, 0.75f), 1.0f);
+					dl->AddCircleFilled(hp, hr, hot ? rgba(1.0f, 1.0f, 1.0f) : keySel);
+					dl->AddCircle(hp, hr, outline);
+				}
+			}
+			// Keyframes: cuadrados (naranjas si están seleccionados).
+			for (const auto& k : keys) {
+				const float kx = std::floor(frameToX(k.frame)) + 0.5f, ky = std::floor(valueToY(channelOf(k.value, c.channel))) + 0.5f;
+				if (kx < areaX0 - 6.0f || kx > bodyMax.x + 6.0f) continue;
+				const bool sel = selection.count({ c.track->path, k.frame }) > 0;
+				const bool hot = drag == Drag::None && ghit.kind == 1 && ghit.key.first == c.track->path
+					&& ghit.key.second == k.frame && ghit.channel == c.channel;
+				const float s = hot ? 4.5f : 3.5f;
+				dl->AddRectFilled(ImVec2(kx - s, ky - s), ImVec2(kx + s, ky + s), sel ? keySel : keyFill);
+				dl->AddRect(ImVec2(kx - s, ky - s), ImVec2(kx + s, ky + s), outline);
+			}
+		}
+		if (curves.empty() && !rows.empty()) {
+			const char* hint = "Ninguna curva a la vista: haz clic en el nombre de un parámetro (a la izquierda) para ver "
+				"la suya, o en «Resumen» para verlas todas.";
+			const float wrap = std::max(bodyMax.x - areaX0 - 16.0f, fs * 6.0f);
+			dl->AddText(ImGui::GetFont(), fs, ImVec2(areaX0 + 8.0f, rowsY0 + 8.0f), dimText, hint, nullptr, wrap);
+		}
+		dl->PopClipRect();
+	}
+	for (int i = 0; !graph && i < int(rows.size()); ++i) {
 		const Row& r = rows[i];
 		const float y0 = rowTop(i), y1 = y0 + rowH;
 		if (y1 < rowsY0 || y0 > bodyMax.y) continue;
@@ -895,8 +1311,9 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 			bool easeIn = false, easeOut = false, hold = false;
 			if (r.kind == RowKind::Track) {
 				if (const Keyframe* kf = a.track(r.path)->find(f)) {
-					easeIn = kf->easeIn;
-					easeOut = kf->easeOut;
+					// Con las asas cambiadas en el Editor de gráficas se dibuja como suavizado.
+					easeIn = kf->easeIn || kf->customIn;
+					easeOut = kf->easeOut || kf->customOut;
 					hold = kf->hold;
 				}
 			}
@@ -1021,8 +1438,13 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 				}
 			}
 			const float lx = bodyMin.x + gutter + 6.0f;
+			// Editor de gráficas: el color de su curva (el nombre, apagado si no se ve).
+			const auto cc = curveColors.find(r.path);
+			if (graph && cc != curveColors.end()) {
+				dl->AddRectFilled(ImVec2(lx - 5.0f, y0 + 5.0f), ImVec2(lx - 2.0f, y1 - 5.0f), cc->second);
+			}
 			dl->PushClipRect(ImVec2(lx, y0), ImVec2(std::max(valueX - 6.0f, lx), y1), true);
-			dl->AddText(ImVec2(lx, ty), text, r.label.c_str());
+			dl->AddText(ImVec2(lx, ty), graph && cc == curveColors.end() ? dim : text, r.label.c_str());
 			dl->PopClipRect();
 		}
 	}
@@ -1062,7 +1484,16 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 		} else if (!inArea && hoverRow && hoverRow->kind == RowKind::Track) {
 			ImGui::SetTooltip("%s / %s\n%s", host.group(hoverRow->path).c_str(), hoverRow->label.c_str(),
 				m.x < bodyMin.x + gutter ? "Clic: añade o quita el keyframe en este fotograma"
+				: graph                  ? "Clic: ver solo su curva (Mayús: añadirla o quitarla)"
 				                         : "Clic: selecciona sus keyframes (Mayús: añade)");
+		} else if (graph && !inArea && hoverRow && hoverRow->kind == RowKind::Summary) {
+			ImGui::SetTooltip("Clic: ver todas las curvas");
+		} else if (graph && inArea && ghit.kind == 2) {
+			ImGui::SetTooltip("Asa: su largo dice cuánto dura la aceleración o el frenado y su inclinación, la velocidad.\n"
+				"Las dos asas se mueven juntas (curva suave); con Alt, solo esta.");
+		} else if (graph && inArea && ghit.kind == 1) {
+			ImGui::SetTooltip("Fotograma %d\nArrastra para moverlo en el tiempo y en el valor (Mayús: solo en una dirección)\n"
+				"Clic: ver sus asas · Mayús+clic: añadir a la selección · clic derecho: menú", ghit.key.second);
 		} else if (!inArea && hoverRow && hoverRow->kind == RowKind::Group) {
 			ImGui::SetTooltip("Clic: plegar o desplegar");
 		} else if (inArea && inRuler) {

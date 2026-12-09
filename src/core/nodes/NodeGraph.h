@@ -56,6 +56,7 @@ struct Node {
 	bool muted = false;                        // M: lo que conecta deja de actuar
 	bool collapsed = false;                    // H: solo la cabecera
 	uint32_t bound = 0;                        // Emisor: semilla del emisor que representa
+	std::vector<float> data;                   // datos propios del nodo (los puntos del Recorrido pluma)
 
 	int option(const OptionDef& o) const;
 	int option(const std::string& key, int def) const;
@@ -99,6 +100,10 @@ NodeGraph graphFromJson(const ofJson& j);
 struct EvalContext {
 	float time = 0.0f;   // segundos
 	uint32_t seed = 1;   // semilla del proyecto («Nueva variación» la cambia)
+	// Suma en el tiempo (integral de 0 a «seconds») de f(valor) de una entrada animada con keyframes y sin cable.
+	// false si no está animada (o la mueve un cable): entonces vale lo de siempre. f = nullptr: el valor tal cual.
+	// Sirve para que un Oscilador con la Frecuencia animada acelere o frene suave, sin dar saltos.
+	std::function<bool(const Node& n, const std::string& key, double (*f)(double), double seconds, double& out)> integrate;
 };
 
 using NodeEvalFn = std::function<void(const EvalContext& ctx, const Node& node,
@@ -107,7 +112,7 @@ using NodeEvalFn = std::function<void(const EvalContext& ctx, const Node& node,
 struct NodeType {
 	std::string key;          // se guarda en el proyecto: no cambiarlo
 	std::string label;
-	std::string category;     // Entrada, Control, Conversor, Color, Generador, Composición, Opciones de salida
+	std::string category;     // Entrada, Control, Animación, Conversor, Color, Generador, Efectos, Composición, Opciones de salida
 	std::string help;
 	std::vector<SocketDef> inputs, outputs;
 	std::vector<OptionDef> options;
@@ -167,6 +172,10 @@ public:
 	virtual void onPasted(NodeGraph&, const std::vector<int>& ids, const std::vector<std::any>& extras) {}
 	virtual void onSelect(const Node&) {}
 	virtual std::vector<AddEntry> addEntries() { return {}; }
+	// Keyframes de una entrada (I / Alt+I con el ratón encima, como en Blender). animState: -1 no se puede animar,
+	// 0 sin animar, 1 animada, 2 con keyframe en este fotograma. keyframe: lo pone (add) o lo quita; true si cambió.
+	virtual int animState(const Node&, const SocketDef&) const { return -1; }
+	virtual bool keyframe(Node&, const SocketDef&, bool add) { return false; }
 };
 
 // Evalúa el grafo en un instante. Cada nodo se calcula una vez y se guarda el resultado.

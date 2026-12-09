@@ -39,16 +39,124 @@ const char* kHead = "#version 330\nin vec2 vUv; in vec2 vL; in vec2 vR; in vec2 
 // A lo largo del segmento point-point2 (chorro de un emisor línea); con point2 = point es una mancha redonda.
 // strength multiplica la mancha (1 = normal; el Arrastre de la Cometa lleva el líquido solo en parte).
 // wrapX = 1 (Unir bordes): las distancias en horizontal van por el lado más corto, cruzando el borde.
+// radial = 1 (onda expansiva de una Explosión): la velocidad apunta hacia fuera desde el centro, con color.x como
+// fuerza; es más fuerte en un anillo alrededor del centro (en el centro no empuja a ningún lado).
 const char* kSplat = R"(
 uniform sampler2D uT; uniform float aspect; uniform float radius; uniform vec4 color; uniform vec2 point; uniform vec2 point2;
-uniform float replace; uniform float strength; uniform float wrapX;
+uniform float replace; uniform float strength; uniform float wrapX; uniform float radial;
 void main(){
 	vec2 ab = point2 - point; ab.x -= wrapX * floor(ab.x + 0.5); ab.x *= aspect;
 	vec2 p = vUv - point; p.x -= wrapX * floor(p.x + 0.5); p.x *= aspect;
 	p -= ab * clamp(dot(p, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
 	float w = exp(-dot(p, p) / radius) * strength;
+	vec4 c = radial > 0.5 ? vec4(p / sqrt(radius) * color.x * 2.33, 0.0, 0.0) : color;
 	vec4 s = texture(uT, vUv);
-	fragColor = mix(s + color * w, mix(s, color, w), replace);
+	fragColor = mix(s + c * w, mix(s, c, w), replace);
+})";
+
+// Muchas manchas redondas en una pasada (los rayos de una Explosión, hasta 48). replace = 1: donde se pisan varias, el
+// campo va hacia su media (en el centro de la explosión los rayos se compensan, en vez de ganar el último).
+const char* kSplatMany = R"(
+uniform sampler2D uT; uniform float aspect; uniform float replace; uniform float wrapX; uniform int count;
+uniform vec2 pts[48]; uniform vec4 vals[48]; uniform float rads[48];
+void main(){
+	vec4 s = texture(uT, vUv);
+	vec4 acc = vec4(0.0);
+	float wsum = 0.0;
+	for (int i = 0; i < 48; ++i) {
+		if (i >= count) break;
+		vec2 p = vUv - pts[i]; p.x -= wrapX * floor(p.x + 0.5); p.x *= aspect;
+		float w = exp(-dot(p, p) / rads[i]);
+		acc += vals[i] * w;
+		wsum += w;
+	}
+	fragColor = replace > 0.5 ? mix(s, acc / max(wsum, 1e-6), min(wsum, 1.0)) : s + acc;
+})";
+
+// Colisión: suma los cuerpos de un Fluido por grupo (un canal de la salida por grupo). Cada canal de uB es el líquido de
+// un emisor que choca (chanGroup: su grupo, -1 = libre); wholeGroup: el grupo del Fluido entero (su tinta, uD).
+const char* kBodies = R"(
+uniform sampler2D uB; uniform sampler2D uD; uniform vec4 chanGroup; uniform float wholeGroup;
+void main(){
+	vec4 b = min(texture(uB, vUv), vec4(1.5));
+	vec4 t = vec4(0.0);
+	for (int c = 0; c < 4; ++c) {
+		if (chanGroup[c] >= 0.0) t[int(chanGroup[c] + 0.5)] += b[c];
+	}
+	if (wholeGroup >= 0.0) t[int(wholeGroup + 0.5)] += min(texture(uD, vUv).a, 1.5);
+	fragColor = t;
+})";
+
+// Colisión: cada cuerpo de este Fluido choca con el resto de su grupo (el total del grupo, uT, menos lo suyo). Donde
+// tiene delante líquido de los otros deja de avanzar hacia él (se frena y, como no se puede comprimir, se abre de
+// lado) y además se aparta con un empujón de tamaño fijo. Las dos cosas están acotadas: con Fuerza alta el choque es
+// más brusco, pero no puede ganar velocidad sin fin (antes, un empuje proporcional al borde se descontrolaba).
+const char* kCollide = R"(
+uniform sampler2D uV; uniform sampler2D uB; uniform sampler2D uD; uniform sampler2D uT; uniform vec2 texel;
+uniform vec2 totalSize;
+uniform vec4 chanGroup; uniform float wholeGroup; uniform vec4 strength; uniform float accel; uniform float dt;
+float pick(vec4 v, float g) { return g < 0.5 ? v.x : (g < 1.5 ? v.y : (g < 2.5 ? v.z : v.w)); }
+// Lo propio leído igual que se sumó en el total (en los centros de sus píxeles y mezclado entre ellos): si no, los
+// detalles finos de la tinta, que el total no tiene, parecerían líquido de los otros y rasgarían los bordes.
+void ownAt(vec2 uv, out vec4 b, out float d) {
+	vec2 p = uv * totalSize - 0.5;
+	vec2 f = fract(p);
+	vec2 c0 = (floor(p) + 0.5) / totalSize;
+	vec2 ex = vec2(1.0 / totalSize.x, 0.0), ey = vec2(0.0, 1.0 / totalSize.y);
+	vec4 b00 = min(texture(uB, c0), vec4(1.5)), b10 = min(texture(uB, c0 + ex), vec4(1.5));
+	vec4 b01 = min(texture(uB, c0 + ey), vec4(1.5)), b11 = min(texture(uB, c0 + ex + ey), vec4(1.5));
+	b = mix(mix(b00, b10, f.x), mix(b01, b11, f.x), f.y);
+	d = 0.0;
+	if (wholeGroup >= 0.0) {
+		float d00 = min(texture(uD, c0).a, 1.5), d10 = min(texture(uD, c0 + ex).a, 1.5);
+		float d01 = min(texture(uD, c0 + ey).a, 1.5), d11 = min(texture(uD, c0 + ex + ey).a, 1.5);
+		d = mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
+	}
+}
+// Lo de los otros en cada vecino: el total del grupo menos lo propio (canales 0-3 = cuerpos; aparte, el Fluido entero).
+vec4 othersAt(vec2 uv, out float wholeOthers) {
+	vec4 b; float d;
+	ownAt(uv, b, d);
+	vec4 t = texture(uT, uv);
+	vec4 o = vec4(0.0);
+	for (int c = 0; c < 4; ++c) {
+		if (chanGroup[c] >= 0.0) o[c] = max(pick(t, chanGroup[c]) - b[c], 0.0);
+	}
+	wholeOthers = wholeGroup >= 0.0 ? max(pick(t, wholeGroup) - d, 0.0) : 0.0;
+	return o;
+}
+// grad: hacia dónde hay más líquido de los otros (por celda). s: fuerza del grupo por lo que hay de este cuerpo aquí.
+void hit(inout vec2 v, vec2 grad, float s) {
+	float m = length(grad);
+	if (m < 1e-4 || s <= 0.0) return;
+	vec2 n = grad / m;
+	float w = smoothstep(0.0, 0.15, m);           // 1 en el borde del otro líquido
+	float vn = dot(v, n);
+	if (vn > 0.0) v -= n * vn * min(s, 1.0) * w;  // no se mete en el otro
+	v -= n * (s * w * accel * dt);                // y se aparta
+}
+void main(){
+	vec2 v = texture(uV, vUv).xy;
+	// Pendiente suavizada (Sobel a 1,5 celdas): el borde sale redondo, sin escalones de la rejilla.
+	const float r = 1.5;
+	vec2 d = texel * r;
+	float w0, w1, w2, w3, w5, w6, w7, w8;
+	vec4 o0 = othersAt(vUv + vec2(-d.x,  d.y), w0), o1 = othersAt(vUv + vec2(0.0,  d.y), w1), o2 = othersAt(vUv + vec2(d.x,  d.y), w2);
+	vec4 o3 = othersAt(vUv + vec2(-d.x, 0.0), w3),                                            o5 = othersAt(vUv + vec2(d.x, 0.0), w5);
+	vec4 o6 = othersAt(vUv + vec2(-d.x, -d.y), w6), o7 = othersAt(vUv + vec2(0.0, -d.y), w7), o8 = othersAt(vUv + vec2(d.x, -d.y), w8);
+	vec4 gx = ((o2 + 2.0 * o5 + o8) - (o0 + 2.0 * o3 + o6)) / (8.0 * r);
+	vec4 gy = ((o0 + 2.0 * o1 + o2) - (o6 + 2.0 * o7 + o8)) / (8.0 * r);
+	vec4 bC = min(texture(uB, vUv), vec4(1.5));
+	for (int c = 0; c < 4; ++c) {
+		float g = chanGroup[c];
+		if (g < 0.0) continue;
+		hit(v, vec2(gx[c], gy[c]), pick(strength, g) * min(bC[c] * 2.0, 1.0));
+	}
+	if (wholeGroup >= 0.0) {
+		vec2 grad = vec2((w2 + 2.0 * w5 + w8) - (w0 + 2.0 * w3 + w6), (w0 + 2.0 * w1 + w2) - (w6 + 2.0 * w7 + w8)) / (8.0 * r);
+		hit(v, grad, pick(strength, wholeGroup) * min(min(texture(uD, vUv).a, 1.5) * 2.0, 1.0));
+	}
+	fragColor = vec4(v, 0.0, 1.0);
 })";
 
 // Bolas de las Cometas, hasta 16, encima de la tinta. Cada una es una cúpula (más tinta en el centro que en el
@@ -246,6 +354,35 @@ void rgbToHsv(const ofFloatColor& c, float& h, float& s, float& v) {
 	if (h < 0.0f) h += 1.0f;
 }
 
+float fract01(float x) {
+	return x - std::floor(x);
+}
+
+// Número al azar fijo de 0 a 1 para (a, b): el mismo siempre (la irregularidad de cada rayo de un chorro).
+float hash01(uint32_t a, uint32_t b) {
+	uint32_t h = a * 0x9E3779B1u ^ (b + 0x7F4A7C15u) * 0x85EBCA77u;
+	h ^= h >> 15;
+	h *= 0x2C1B3C6Du;
+	h ^= h >> 12;
+	h *= 0x297A2D39u;
+	h ^= h >> 15;
+	return float(h & 0xFFFFFFu) / float(0x1000000);
+}
+
+// Colisión: el empujón con el que se apartan dos cuerpos que se tocan, con Fuerza 1 (altos de imagen por segundo²).
+constexpr float kCollideAccel = 2.0f;
+
+}
+
+bool FluidCollision::hasBodies() const {
+	for (int g : channelGroup) {
+		if (g >= 0) return true;
+	}
+	return false;
+}
+
+bool FluidCollision::active() const {
+	return wholeGroup >= 0 || hasBodies();
 }
 
 ofFloatColor scaleSaturation(const ofFloatColor& c, float k) {
@@ -502,7 +639,8 @@ bool FluidSim::buildShaders() {
 		{ &shPressure, kPressure, "pressure" }, { &shGrad, kGradient, "gradient" }, { &shScale, kScale, "scale" },
 		{ &shEdge, kEdge, "edge" }, { &shShow, kShow, "show" },
 		{ &shGlowPre, kGlowPre, "glow-pre" }, { &shGlowDown, kGlowDown, "glow-down" }, { &shGlowUp, kGlowUp, "glow-up" },
-		{ &shBall, kBall, "ball" },
+		{ &shBall, kBall, "ball" }, { &shSplatMany, kSplatMany, "splat-many" }, { &shCollide, kCollide, "collide" },
+		{ &shBodies, kBodies, "bodies" },
 	};
 	for (const auto& it : items) {
 		bool ok = it.sh->setupShaderFromSource(GL_VERTEX_SHADER, kVertex)
@@ -580,6 +718,9 @@ bool FluidSim::setup(int outW, int outH, int quality) {
 	allocate(curlTex, simW, simH);
 	allocate(dye.a, dyeW, dyeH);
 	allocate(dye.b, dyeW, dyeH);
+	allocate(bodies.a, simW, simH);
+	allocate(bodies.b, simW, simH);
+	bodiesUsed = false;
 	// Resplandor: la imagen a resolución de tinta y hasta 6 niveles, cada uno la mitad del anterior.
 	allocate(look, dyeW, dyeH);
 	glowLevels.clear();
@@ -600,14 +741,15 @@ void FluidSim::reset(uint32_t seed) {
 	stepCount = 0;
 	states.clear();
 	if (!ready) return;
-	for (ofFbo* f : { &vel.a, &vel.b, &pres.a, &pres.b, &divergence, &curlTex, &dye.a, &dye.b }) clear(*f);
+	for (ofFbo* f : { &vel.a, &vel.b, &pres.a, &pres.b, &divergence, &curlTex, &dye.a, &dye.b, &bodies.a, &bodies.b }) clear(*f);
+	bodiesUsed = false;
 }
 
 void FluidSim::setWrap(bool on) {
 	if (!ready || on == wrapped) return;
 	wrapped = on;
 	const GLint h = on ? GL_REPEAT : GL_CLAMP_TO_EDGE;
-	for (ofFbo* f : { &vel.a, &vel.b, &pres.a, &pres.b, &divergence, &curlTex, &dye.a, &dye.b, &look }) {
+	for (ofFbo* f : { &vel.a, &vel.b, &pres.a, &pres.b, &divergence, &curlTex, &dye.a, &dye.b, &bodies.a, &bodies.b, &look }) {
 		f->getTexture().setTextureWrap(h, GL_CLAMP_TO_EDGE);
 	}
 	for (auto& f : glowLevels) f.getTexture().setTextureWrap(h, GL_CLAMP_TO_EDGE);
@@ -635,7 +777,103 @@ void FluidSim::splat(float x, float y, float vx, float vy, const ofFloatColor& c
 
 void FluidSim::splatSegment(glm::vec2 a, glm::vec2 b, glm::vec2 v, const ofFloatColor& col, float amount, float radius, bool replaceVel) {
 	splatField(vel, a, b, glm::vec4(v.x, v.y, 0.0f, 0.0f), radius, replaceVel ? 1.0f : 0.0f, 1.0f);
-	splatField(dye, a, b, glm::vec4(col.r * amount, col.g * amount, col.b * amount, amount), radius, 0.0f, 1.0f);
+	splatDye(a, b, glm::vec4(col.r * amount, col.g * amount, col.b * amount, amount), radius);
+}
+
+void FluidSim::splatDye(glm::vec2 a, glm::vec2 b, const glm::vec4& value, float radius, float strength) {
+	splatField(dye, a, b, value, radius, 0.0f, strength);
+	if (bodyChannel < 0) return;
+	glm::vec4 body(0.0f);
+	body[bodyChannel] = value.a;
+	splatField(bodies, a, b, body, radius, 0.0f, strength);
+}
+
+void FluidSim::splatMany(Pair& field, const std::vector<Blob>& blobs, bool replace) {
+	const float aspect = float(dyeW) / float(dyeH);
+	for (size_t start = 0; start < blobs.size(); start += kMaxBurstRays) {
+		const int n = int(std::min(blobs.size() - start, size_t(kMaxBurstRays)));
+		float pts[2 * kMaxBurstRays], vals[4 * kMaxBurstRays], rads[kMaxBurstRays];
+		for (int i = 0; i < n; ++i) {
+			const Blob& b = blobs[start + i];
+			pts[2 * i] = b.pos.x;
+			pts[2 * i + 1] = b.pos.y;
+			for (int c = 0; c < 4; ++c) vals[4 * i + c] = b.value[c];
+			rads[i] = std::max(b.radius, 1e-7f);
+		}
+		ofFbo& src = field.read();
+		pass(shSplatMany, field.write(), [&](ofShader& s) {
+			s.setUniformTexture("uT", src.getTexture(), 0);
+			s.setUniform2f("texel", 1.0f / src.getWidth(), 1.0f / src.getHeight());
+			s.setUniform1f("aspect", aspect);
+			s.setUniform1f("replace", replace ? 1.0f : 0.0f);
+			s.setUniform1f("wrapX", wrapped ? 1.0f : 0.0f);
+			s.setUniform1i("count", n);
+			s.setUniform2fv("pts", pts, n);
+			s.setUniform4fv("vals", vals, n);
+			s.setUniform1fv("rads", rads, n);
+		});
+		field.swap();
+	}
+}
+
+void FluidSim::dyeMany(const std::vector<Blob>& blobs) {
+	splatMany(dye, blobs, false);
+	if (bodyChannel < 0 || blobs.empty()) return;
+	std::vector<Blob> b = blobs;
+	for (auto& x : b) {
+		const float a = x.value.a;
+		x.value = glm::vec4(0.0f);
+		x.value[bodyChannel] = a;
+	}
+	splatMany(bodies, b, false);
+}
+
+void FluidSim::shockwave(glm::vec2 pos, float magnitude, float radius) {
+	const float aspect = float(dyeW) / float(dyeH);
+	ofFbo& src = vel.read();
+	pass(shSplat, vel.write(), [&](ofShader& s) {
+		s.setUniformTexture("uT", src.getTexture(), 0);
+		s.setUniform2f("texel", 1.0f / src.getWidth(), 1.0f / src.getHeight());
+		s.setUniform1f("aspect", aspect);
+		s.setUniform1f("radius", radius);
+		s.setUniform4f("color", glm::vec4(magnitude, 0.0f, 0.0f, 0.0f));
+		s.setUniform2f("point", pos.x, pos.y);
+		s.setUniform2f("point2", pos.x, pos.y);
+		s.setUniform1f("replace", 0.0f);
+		s.setUniform1f("strength", 1.0f);
+		s.setUniform1f("wrapX", wrapped ? 1.0f : 0.0f);
+		s.setUniform1f("radial", 1.0f);
+	});
+	vel.swap();
+}
+
+void FluidSim::addBodies(ofFbo& total, const FluidCollision& c) {
+	if (!ready || !c.active() || !total.isAllocated()) return;
+	GLint prevFbo = 0, prevViewport[4], src = 0, dst = 0, srcA = 0, dstA = 0, eq = 0, eqA = 0;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+	glGetIntegerv(GL_VIEWPORT, prevViewport);
+	glGetIntegerv(GL_BLEND_SRC_RGB, &src);
+	glGetIntegerv(GL_BLEND_DST_RGB, &dst);
+	glGetIntegerv(GL_BLEND_SRC_ALPHA, &srcA);
+	glGetIntegerv(GL_BLEND_DST_ALPHA, &dstA);
+	glGetIntegerv(GL_BLEND_EQUATION_RGB, &eq);
+	glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &eqA);
+	const GLboolean blend = glIsEnabled(GL_BLEND);
+	glEnable(GL_BLEND);
+	glBlendEquation(GL_FUNC_ADD);
+	glBlendFunc(GL_ONE, GL_ONE);
+	pass(shBodies, total, [&](ofShader& s) {
+		s.setUniformTexture("uB", bodies.read().getTexture(), 0);
+		s.setUniformTexture("uD", dye.read().getTexture(), 1);
+		s.setUniform2f("texel", 1.0f / total.getWidth(), 1.0f / total.getHeight());
+		s.setUniform4f("chanGroup", glm::vec4(c.channelGroup[0], c.channelGroup[1], c.channelGroup[2], c.channelGroup[3]));
+		s.setUniform1f("wholeGroup", float(c.wholeGroup));
+	});
+	glBlendEquationSeparate(GLenum(eq), GLenum(eqA));
+	glBlendFuncSeparate(GLenum(src), GLenum(dst), GLenum(srcA), GLenum(dstA));
+	if (!blend) glDisable(GL_BLEND);
+	glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+	glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
 }
 
 void FluidSim::splatField(Pair& field, glm::vec2 a, glm::vec2 b, const glm::vec4& value, float radius, float replace, float strength) {
@@ -652,16 +890,25 @@ void FluidSim::splatField(Pair& field, glm::vec2 a, glm::vec2 b, const glm::vec4
 		s.setUniform1f("replace", replace);
 		s.setUniform1f("strength", strength);
 		s.setUniform1f("wrapX", wrapped ? 1.0f : 0.0f);
+		s.setUniform1f("radial", 0.0f);
 	});
 	field.swap();
 }
 
-void FluidSim::emit(float dt, const std::vector<Emitter>& emitters) {
+void FluidSim::emit(float dt, const std::vector<Emitter>& emitters, const FluidCollision* collision) {
 	// Si algún emisor visible está en «Solo», solo sueltan líquido esos.
 	bool anySolo = false;
 	for (const auto& e : emitters) anySolo |= e.enabled && e.solo;
 	for (const auto& e : emitters) {
 		if (!e.enabled || (anySolo && !e.solo)) continue;
+		// Colisión: su líquido también va a su canal de la textura de cuerpos.
+		bodyChannel = -1;
+		if (collision) {
+			const auto ch = collision->channel.find(e.seed);
+			if (ch != collision->channel.end() && ch->second >= 0 && ch->second < 4 && collision->channelGroup[ch->second] >= 0) {
+				bodyChannel = ch->second;
+			}
+		}
 		auto it = states.find(e.seed);
 		if (it == states.end()) {
 			EmitterState st;
@@ -682,6 +929,7 @@ void FluidSim::emit(float dt, const std::vector<Emitter>& emitters) {
 			continue;
 		}
 		st.shotLeft = 0.0f; // al pasar de Disparos a otro tipo, el disparo en curso se corta
+		st.rays.clear();
 		if (e.mode == Emitter::Stream) {
 			emitStream(e, st, dt);
 			continue;
@@ -690,14 +938,16 @@ void FluidSim::emit(float dt, const std::vector<Emitter>& emitters) {
 			emitComet(e, st, dt);
 			continue;
 		}
-		// Gotas: de media «Gotas por segundo», con algo de variación al azar.
+		// Gotas: de media «Gotas por segundo», con algo de variación al azar. Con Explosión, cada gota es un anillo.
 		st.timer -= dt * std::max(e.rate, 0.0f);
 		for (int guard = 0; st.timer <= 0.0f && guard < 16; ++guard) {
 			st.timer += 0.5f + st.rnd();
-			spawnDrop(e, st);
+			if (e.burstRays > 0) burstDrops(e, st);
+			else spawnDrop(e, st);
 		}
 		st.timer = std::max(st.timer, 0.0f);
 	}
+	bodyChannel = -1;
 }
 
 // Disparos: esperan al primer disparo, salen cada «Separación» segundos (con Irregularidad, más o menos) y se
@@ -705,10 +955,12 @@ void FluidSim::emit(float dt, const std::vector<Emitter>& emitters) {
 void FluidSim::emitShots(const Emitter& e, EmitterState& st, float dt) {
 	if (e.mode == Emitter::Single) {
 		if (st.shotsFired == 0 && simTime >= e.shotStart) {
-			startShot(e, st);
+			if (e.burstRays > 0) startBurst(e, st);
+			else startShot(e, st);
 			++st.shotsFired;
 		}
 		advanceShot(st, dt);
+		advanceRays(st, dt);
 		return;
 	}
 	if (simTime < e.shotStart) {
@@ -723,12 +975,14 @@ void FluidSim::emitShots(const Emitter& e, EmitterState& st, float dt) {
 			if (e.shotCount > 0 && st.shotsFired >= e.shotCount) break;
 			// Siguiente: 1 separación exacta; con Irregularidad 1, entre 0,5 y 1,5 al azar (como antes de la v0.6).
 			st.timer += (1.0f - irr * 0.5f) + irr * st.rnd();
-			startShot(e, st);
+			if (e.burstRays > 0) startBurst(e, st);
+			else startShot(e, st);
 			++st.shotsFired;
 		}
 		st.timer = std::max(st.timer, 0.0f);
 	}
 	advanceShot(st, dt);
+	advanceRays(st, dt);
 }
 
 // Chorro continuo: mientras dura, empuja líquido desde el emisor en cada paso, como una manguera.
@@ -739,7 +993,8 @@ void FluidSim::emitStream(const Emitter& e, EmitterState& st, float dt) {
 		st.streaming = false;
 		return;
 	}
-	if (!st.streaming) {
+	const bool started = !st.streaming;
+	if (started) {
 		st.streaming = true;
 		st.streamStart = simTime;
 		st.streamHue = st.rnd(); // Al azar: un tono nuevo cada vez que empieza
@@ -785,7 +1040,40 @@ void FluidSim::emitStream(const Emitter& e, EmitterState& st, float dt) {
 	// La tinta depende del tiempo, no de los fps: el mismo chorro a 25 o a 60 fps.
 	const float amount = 0.6f * dt * 60.0f * std::max(e.rate, 0.0f);
 	const float radius = std::max(e.dropSize, 0.01f) * kDropScale;
-	splatSegment(a, b, glm::vec2(std::cos(th), std::sin(th)) * e.push, col, amount, radius, true);
+	if (e.burstRays <= 0) {
+		splatSegment(a, b, glm::vec2(std::cos(th), std::sin(th)) * e.push, col, amount, radius, true);
+		return;
+	}
+
+	// Explosión: un chorro por rayo, todos a la vez desde el centro, como un aspersor. Cada rayo tiene su dirección
+	// fija (con Irregularidad, apartada siempre lo mismo) y su color: Al azar, uno distinto por rayo; Rueda, los rayos
+	// dan la vuelta a la rueda de color. Los rayos son más finos que el chorro, nacen en un círculo con hueco entre uno
+	// y otro (por ahí entra el líquido que se llevan) y se reparten el líquido (entre todos, como mucho el de 3
+	// chorros): si se tocan, se funden en una bola saturada y no se ven los rayos.
+	const glm::vec2 c = wrapPos((a + b) * 0.5f);
+	if (started) burstShock(e, c);
+	const int n = std::clamp(e.burstRays, 1, kMaxBurstRays);
+	float h0, s0, v0;
+	rgbToHsv(e.color, h0, s0, v0);
+	const float rayRadius = radius * 0.36f; // el ancho, al 60 %
+	const float off = std::max(1.5f * std::sqrt(radius), 3.0f * std::sqrt(rayRadius) * float(n) / 6.2831853f);
+	const float rayAmount = amount * std::min(1.0f, 3.0f / float(n));
+	std::vector<Blob> vb, db;
+	vb.reserve(n);
+	db.reserve(n);
+	for (int k = 0; k < n; ++k) {
+		const float rth = glm::radians(rayAngle(e, k, n, hash01(e.seed, uint32_t(k))));
+		const glm::vec2 dir(std::cos(rth), std::sin(rth));
+		float h = h0;
+		if (e.colorMode == Emitter::RandomColor) h = fract01(st.streamHue + 0.618034f * float(k));
+		else if (e.colorMode == Emitter::WheelColor) h = fract01(h0 + e.hueStep / 360.0f * u + float(k) / float(n));
+		const ofFloatColor rc = e.colorMode == Emitter::FixedColor ? e.color : hsv(h, s0, v0);
+		const glm::vec2 pos = wrapPos(c + glm::vec2(dir.x * off / aspect, dir.y * off));
+		vb.push_back({ pos, glm::vec4(dir * e.push, 0.0f, 0.0f), rayRadius });
+		db.push_back({ pos, glm::vec4(rc.r * rayAmount, rc.g * rayAmount, rc.b * rayAmount, rayAmount), rayRadius });
+	}
+	splatMany(vel, vb, true);
+	dyeMany(db);
 }
 
 // Cometa: la bola no se suelta en el líquido (se dibuja encima en render). En cada paso deja tinta a lo largo de lo
@@ -827,7 +1115,7 @@ void FluidSim::emitComet(const Emitter& e, EmitterState& st, float dt) {
 		const float half = r * std::max(e.trailWidth, 0.01f) * (0.5f + 0.5f * f);
 		const float amount = e.trailAmount * f * dist / (dist + 1.77f * half);
 		const ofFloatColor c = cometColor(e, &st);
-		splatField(dye, prev, pos, glm::vec4(c.r * amount, c.g * amount, c.b * amount, amount), half * half, 0.0f, 1.0f);
+		splatDye(prev, pos, glm::vec4(c.r * amount, c.g * amount, c.b * amount, amount), half * half);
 	}
 }
 
@@ -903,6 +1191,7 @@ void FluidSim::spawnDrop(const Emitter& e, EmitterState& st) {
 // Un disparo: durante shotLength segundos la fuente avanza en su dirección dejando un chorro de tinta,
 // como un cometa. Si llega otro disparo antes de acabar, el nuevo sustituye al anterior.
 void FluidSim::startShot(const Emitter& e, EmitterState& st) {
+	st.rays.clear(); // lo que quedara de una explosión anterior
 	st.shotPos = spawnPos(e, st);
 	const float th = glm::radians(e.angle + (st.rnd() - 0.5f) * e.spread);
 	st.shotDir = { std::cos(th), std::sin(th) };
@@ -928,7 +1217,135 @@ void FluidSim::advanceShot(EmitterState& st, float dt) {
 	if (st.shotPos.x < 0.0f || st.shotPos.x > 1.0f || st.shotPos.y < 0.0f || st.shotPos.y > 1.0f) st.shotLeft = 0.0f;
 }
 
-void FluidSim::update(float dt, const FluidParams& p, const std::vector<Emitter>& emitters) {
+// Explosión. Con Apertura 360° los rayos dan la vuelta entera, repartidos por igual desde la Dirección; con menos,
+// forman un abanico de borde a borde de la Apertura. Irregularidad: cada rayo se aparta al azar (jitter, de 0 a 1)
+// hasta media separación entre rayos.
+float FluidSim::rayAngle(const Emitter& e, int k, int n, float jitter) const {
+	const float spread = glm::clamp(e.spread, 0.0f, 360.0f);
+	const float irr = glm::clamp(e.burstIrregularity, 0.0f, 1.0f);
+	const bool full = spread >= 359.5f;
+	float a = e.angle, gap = 0.0f;
+	if (full) {
+		gap = 360.0f / float(n);
+		a += gap * float(k);
+	} else if (n > 1) {
+		gap = spread / float(n - 1);
+		a += -0.5f * spread + gap * float(k);
+	}
+	return a + (jitter - 0.5f) * irr * gap;
+}
+
+// Color de un rayo: Al azar, uno distinto por rayo (como fuegos artificiales); Rueda, los rayos dan la vuelta a la rueda
+// de color empezando en baseHue; Fijo, el del emisor con un poco de variación (como las gotas).
+ofFloatColor FluidSim::rayColor(const Emitter& e, EmitterState& st, int k, int n, float baseHue) {
+	float h, s, v;
+	rgbToHsv(e.color, h, s, v);
+	if (e.colorMode == Emitter::RandomColor) h = st.rnd();
+	else if (e.colorMode == Emitter::WheelColor) h = fract01(baseHue + float(k) / float(std::max(n, 1)));
+	else h = fract01(h + (st.rnd() - 0.5f) * 0.12f);
+	return hsv(h, s, v);
+}
+
+namespace {
+// Rueda: el tono de partida de esta explosión (avanza «Paso de color» en cada una).
+float wheelStart(const Emitter& e, float& hue) {
+	if (e.colorMode != Emitter::WheelColor) return 0.0f;
+	float h, s, v;
+	rgbToHsv(e.color, h, s, v);
+	hue = hue < 0.0f ? h : fract01(hue + e.hueStep / 360.0f);
+	return hue;
+}
+}
+
+// Gotas con Explosión: cada gota sale como un anillo de gotas, todas a la vez.
+void FluidSim::burstDrops(const Emitter& e, EmitterState& st) {
+	const float aspect = float(dyeW) / float(dyeH);
+	const glm::vec2 c = spawnPos(e, st);
+	const int n = std::clamp(e.burstRays, 1, kMaxBurstRays);
+	const float irr = glm::clamp(e.burstIrregularity, 0.0f, 1.0f);
+	const float baseHue = wheelStart(e, st.hue);
+	std::vector<Blob> vb, db;
+	vb.reserve(n);
+	db.reserve(n);
+	for (int k = 0; k < n; ++k) {
+		const float th = glm::radians(rayAngle(e, k, n, st.rnd()));
+		const glm::vec2 dir(std::cos(th), std::sin(th));
+		const float f = e.push * ((1.0f - 0.4f * irr) + 0.8f * irr * st.rnd());
+		const ofFloatColor col = rayColor(e, st, k, n, baseHue);
+		// Como en el chorro: gotas más finas, en un círculo con hueco entre una y otra y repartiéndose el líquido.
+		const float amount = (1.0f + 0.5f * irr * st.rnd()) * std::min(1.0f, 6.0f / float(n));
+		const float variation = 1.0f + (2.0f * st.rnd() - 1.0f) * glm::clamp(e.sizeVariation, 0.0f, 1.0f);
+		const float full = std::max(e.dropSize, 0.01f) * kDropScale;
+		const float radius = full * std::max(variation, 0.05f) * 0.36f;
+		const float off = std::max(1.5f * std::sqrt(full), 3.0f * std::sqrt(full * 0.36f) * float(n) / 6.2831853f);
+		const glm::vec2 pos = wrapPos(c + glm::vec2(dir.x * off / aspect, dir.y * off));
+		vb.push_back({ pos, glm::vec4(dir * f, 0.0f, 0.0f), radius });
+		db.push_back({ pos, glm::vec4(col.r * amount, col.g * amount, col.b * amount, amount), radius });
+	}
+	splatMany(vel, vb, false);
+	dyeMany(db);
+	burstShock(e, c);
+}
+
+// Disparo con Explosión: todos los rayos salen a la vez del mismo sitio y cada uno avanza como un disparo. Uno nuevo
+// sustituye a lo que quedara del anterior.
+void FluidSim::startBurst(const Emitter& e, EmitterState& st) {
+	st.shotLeft = 0.0f;
+	st.rays.clear();
+	const float aspect = float(dyeW) / float(dyeH);
+	const glm::vec2 c = spawnPos(e, st);
+	const int n = std::clamp(e.burstRays, 1, kMaxBurstRays);
+	const float irr = glm::clamp(e.burstIrregularity, 0.0f, 1.0f);
+	const float baseHue = wheelStart(e, st.hue);
+	const float len = std::max(e.shotLength, 0.02f);
+	st.rays.reserve(n);
+	for (int k = 0; k < n; ++k) {
+		EmitterState::Ray r;
+		const float th = glm::radians(rayAngle(e, k, n, st.rnd()));
+		r.dir = { std::cos(th), std::sin(th) };
+		r.push = e.push * ((1.0f - 0.4f * irr) + 0.8f * irr * st.rnd());
+		r.color = rayColor(e, st, k, n, baseHue);
+		const float variation = 1.0f + (2.0f * st.rnd() - 1.0f) * glm::clamp(e.sizeVariation, 0.0f, 1.0f);
+		r.radius = std::max(e.dropSize, 0.01f) * std::max(variation, 0.05f) * kDropScale;
+		r.left = len * ((1.0f - 0.3f * irr) + 0.6f * irr * st.rnd());
+		const float off = std::sqrt(r.radius);
+		r.pos = wrapPos(c + glm::vec2(r.dir.x * off / aspect, r.dir.y * off));
+		st.rays.push_back(r);
+	}
+	burstShock(e, c);
+}
+
+// Los rayos de una explosión, como advanceShot pero todos en una pasada.
+void FluidSim::advanceRays(EmitterState& st, float dt) {
+	if (st.rays.empty()) return;
+	std::vector<Blob> vb, db;
+	vb.reserve(st.rays.size());
+	db.reserve(st.rays.size());
+	for (auto& r : st.rays) {
+		if (r.left <= 0.0f) continue;
+		const float step = std::min(dt, r.left);
+		r.left -= dt;
+		const float amount = 0.6f * step * 60.0f;
+		vb.push_back({ r.pos, glm::vec4(r.dir * r.push, 0.0f, 0.0f), r.radius });
+		db.push_back({ r.pos, glm::vec4(r.color.r * amount, r.color.g * amount, r.color.b * amount, amount), r.radius });
+		r.pos += r.dir * r.push * 0.85f * step * glm::vec2(1.0f / simW, 1.0f / simH);
+		r.pos = wrapPos(r.pos);
+		if (r.pos.x < 0.0f || r.pos.x > 1.0f || r.pos.y < 0.0f || r.pos.y > 1.0f) r.left = 0.0f;
+	}
+	st.rays.erase(std::remove_if(st.rays.begin(), st.rays.end(), [](const EmitterState::Ray& r) { return r.left <= 0.0f; }),
+		st.rays.end());
+	splatMany(vel, vb, true);
+	dyeMany(db);
+}
+
+// Onda expansiva: aparta el líquido de alrededor, unas cinco veces más lejos que el grosor de los rayos.
+void FluidSim::burstShock(const Emitter& e, glm::vec2 pos) {
+	if (e.burstShock <= 0.0f || e.push <= 0.0f) return;
+	shockwave(pos, e.push * e.burstShock, std::max(e.dropSize, 0.01f) * kDropScale * 25.0f);
+}
+
+void FluidSim::update(float dt, const FluidParams& p, const std::vector<Emitter>& emitters,
+	const FluidCollision* collision, const ofTexture* total) {
 	if (!ready || dt <= 0) return;
 	GLint prevFbo = 0, prevViewport[4];
 	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
@@ -939,9 +1356,37 @@ void FluidSim::update(float dt, const FluidParams& p, const std::vector<Emitter>
 	setWrap(p.wrapX);
 	simTime += dt;
 	++stepCount;
-	emit(dt, emitters);
 	const glm::vec2 g = angleDir(p.gravityAngle);
 	const glm::vec2 st(1.0f / simW, 1.0f / simH), dt2(1.0f / dyeW, 1.0f / dyeH);
+
+	// Colisión, antes de soltar líquido nuevo: los cuerpos de ahora son los que se sumaron en total.
+	const bool useBodies = collision && collision->hasBodies();
+	if (!useBodies && bodiesUsed) {
+		clear(bodies.a);
+		clear(bodies.b);
+		bodiesUsed = false;
+	}
+	if (useBodies) bodiesUsed = true;
+	if (collision && collision->active() && total) {
+		const FluidCollision& c = *collision;
+		// El empujón va en altos de imagen por segundo²; la velocidad, en celdas por segundo.
+		const float accel = kCollideAccel * float(simH);
+		pass(shCollide, vel.write(), [&](ofShader& s) {
+			s.setUniformTexture("uV", vel.read().getTexture(), 0);
+			s.setUniformTexture("uB", bodies.read().getTexture(), 1);
+			s.setUniformTexture("uD", dye.read().getTexture(), 2);
+			s.setUniformTexture("uT", *total, 3);
+			s.setUniform2f("texel", st);
+			s.setUniform2f("totalSize", glm::vec2(total->getWidth(), total->getHeight()));
+			s.setUniform4f("chanGroup", glm::vec4(c.channelGroup[0], c.channelGroup[1], c.channelGroup[2], c.channelGroup[3]));
+			s.setUniform1f("wholeGroup", float(c.wholeGroup));
+			s.setUniform4f("strength", glm::vec4(c.strength[0], c.strength[1], c.strength[2], c.strength[3]));
+			s.setUniform1f("accel", accel);
+			s.setUniform1f("dt", dt);
+		});
+		vel.swap();
+	}
+	emit(dt, emitters, useBodies ? collision : nullptr);
 
 	pass(shCurl, curlTex, [&](ofShader& s) {
 		s.setUniformTexture("uV", vel.read().getTexture(), 0);
@@ -1016,6 +1461,27 @@ void FluidSim::update(float dt, const FluidParams& p, const std::vector<Emitter>
 		s.setUniform1f("w", 0.07f);
 	});
 	dye.swap();
+	// Colisión: el líquido de cada emisor que choca se mueve, se borra y sale por los bordes igual que la tinta.
+	if (bodiesUsed) {
+		pass(shAdvect, bodies.write(), [&](ofShader& s) {
+			s.setUniformTexture("uV", vel.read().getTexture(), 0);
+			s.setUniformTexture("uS", bodies.read().getTexture(), 1);
+			s.setUniform2f("texel", st);
+			s.setUniform2f("vTexel", st);
+			s.setUniform1f("dt", dt);
+			s.setUniform1f("diss", p.fade);
+		});
+		bodies.swap();
+		pass(shEdge, bodies.write(), [&](ofShader& s) {
+			s.setUniformTexture("uT", bodies.read().getTexture(), 0);
+			s.setUniform2f("texel", st);
+			glm::vec4 ex = p.closedWalls ? glm::vec4(0.0f) : exitsFor(g);
+			if (wrapped) ex.x = ex.y = 0.0f;
+			s.setUniform4f("ex", ex);
+			s.setUniform1f("w", 0.07f);
+		});
+		bodies.swap();
+	}
 
 	glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
 	glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);

@@ -44,6 +44,10 @@ public:
 	void openSettings() { settingsRequested = true; }
 
 	bool busy() const { return drag != Drag::None; }
+	// Editor de gráficas (como el de After Effects y el de Blender): en vez de filas de keyframes, la curva de cada
+	// parámetro, con el valor en vertical y las asas de cada keyframe para darle forma. Mayús+F3, el botón
+	// «Gráficas» o el menú del clic derecho sobre los keyframes.
+	bool graphMode() const { return graph; }
 	// Tras abrir o crear un proyecto: sin selección y con toda la duración a la vista.
 	void reset();
 	std::string takeMessage();
@@ -52,7 +56,7 @@ public:
 	static void changeFps(Timeline& t, Animation& a, int fps, int& frame);
 
 private:
-	enum class Drag { None, Scrub, WorkStart, WorkEnd, WorkBar, Keys, Box, Pan, LayerMove, LayerIn, LayerOut };
+	enum class Drag { None, Scrub, WorkStart, WorkEnd, WorkBar, Keys, Box, Pan, LayerMove, LayerIn, LayerOut, GraphKeys, GraphHandle };
 	enum class RowKind { Layer, Summary, Group, Track };
 	struct Row {
 		RowKind kind = RowKind::Track;
@@ -72,6 +76,11 @@ private:
 	void fit(const Timeline& t);
 	void moveSelection(Animation& a, int delta);
 	bool setInterpolation(Animation& a, int mode); // 0 lineal, 1 suavizado, 2 entrada, 3 salida, 4 mantener
+	void toggleGraph(const Animation& a);          // entra (con las curvas de lo seleccionado) o sale
+	// Mueve en el valor los keyframes seleccionados (tras moveSelection): channel en los colores, todo en los números.
+	void shiftValues(Animation& a, float delta, int channel, const AnimHost& host);
+	// Asa arrastrada en el Editor de gráficas hasta (frame, value).
+	void dragHandle(Animation& a, double frame, double value, bool keepAligned);
 	bool deleteSelection(Animation& a);
 	void selectAll(const Animation& a);
 	void header(Timeline& t, Animation& a, Transport& tr, bool& changed);
@@ -93,6 +102,16 @@ private:
 	float areaX0 = 0.0f, areaX1 = 1.0f;
 	std::set<std::string> collapsed; // grupos plegados
 	bool settingsRequested = false;
+
+	// Editor de gráficas.
+	bool graph = false;
+	std::set<std::string> graphPaths;    // curvas que se ven (vacío = todas)
+	double graphLo = 0.0, graphHi = 1.0; // valor abajo y arriba (quieto mientras se arrastra)
+	KeyRef graphKey;                     // asa que se arrastra: de qué keyframe...
+	bool graphOut = false;               // ...qué lado (salida o entrada)...
+	int graphChannel = 0;                // ...y qué canal (r, g o b en los colores)
+	bool graphAligned = false;           // las dos asas de ese keyframe siguen en línea
+	float dragY = 0.0f;
 	std::string message;
 };
 

@@ -82,6 +82,9 @@ void ofApp::afterProjectChange(const std::string& path) {
 	selectedLayer = projectSelected = renamingComp = 0;
 	emitters.reset(project.comps.front().emitters);
 	nodeEditor.reset(true);
+	penEditor.reset();
+	seenPicks = emitters.pickCount();
+	pendingPick = 0;
 	timelineEditor.reset();
 	projectPath = path;
 	dirty = false;
@@ -213,7 +216,10 @@ void ofApp::commitUndo(bool force) {
 	if (tidyProject()) markChanged();
 	if (!pendingEdit) return;
 	// Esperar a que termine la edición (arrastre, deslizador, texto, mover con G, keyframes).
-	if (!force && (ImGui::IsAnyItemActive() || emitters.busy() || nodeEditor.busy() || timelineEditor.busy())) return;
+	if (!force && (ImGui::IsAnyItemActive() || emitters.busy() || penEditor.busy() || nodeEditor.busy()
+		|| timelineEditor.busy())) {
+		return;
+	}
 	pendingEdit = false;
 	if (gv::projectToJson(project) == gv::projectToJson(undoBase)) return; // no cambió nada
 	undoStack.push_back(undoBase);

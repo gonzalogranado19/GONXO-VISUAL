@@ -102,4 +102,29 @@ Plano en la esfera, Domo; rutas de animación "sphere.<clave>"). Pases de GPU en
 la esfera (también la general, `GeneralComp::equirect`). Visor: `viewMode` Plano / Equirectangular / Esfera
 (`SphereCamera`); los gizmos de emisores usan un `ViewMap` (EmitterEditor) para ir sobre la esfera.
 `FluidParams::wrapX` («Unir bordes»): texturas en REPEAT horizontal y sin paredes a los lados.
+Explosión y Colisión (rama `feature/explosion-colision`, sale de `main`, sin cambio de formato): categoría de nodos
+«Efectos». Explosión: `evaluateComp` mira si la Apertura de un emisor viene directa de un nodo "explosion" y rellena
+`Emitter::burstRays/burstShock/burstIrregularity` (no se guardan); `FluidSim` lo usa en `burstDrops`, `startBurst` +
+`advanceRays` (rayos como disparos) y en `emitStream`; la onda es `shockwave` (splat con `radial`). Colisión: cada nodo
+"collision" es un grupo (hasta 4); `FluidLive::collision` (`FluidCollision`) dice qué emisor va en qué canal de
+`FluidSim::bodies` (tinta de cada emisor que choca, advectada como la tinta) y si el Fluido entero choca.
+`CompPlayer::step` suma los cuerpos de todos en `collisionTotal` (`addBodies`) antes de avanzar cada Fluido, y el pase
+`kCollide` frena y aparta cada cuerpo del resto de su grupo (lo propio se lee a la resolución del total).
+Los dos tienen salida "image" (`effectImageSocket`): en `evaluateComp` › `build` dejan pasar sus Fluidos con `ImageOp`
+Fluid/Mix (Normal), también silenciados.
+Propiedades del nodo (rama `feature/propiedades-nodo`, sale de `feature/explosion-colision`, sin cambio de formato):
+Propiedades enseña `nodeEditor.activeNode()` (`ofApp::drawCompProperties`: Fluido, Emisor, Salida o
+`drawNodeProperties` para el resto) y debajo lo general; el emisor elegido en el visor o la lista pasa a ser el nodo
+activo (`EmitterEditor::pickCount`, `ofApp::syncEmitterPick`). Keyframes en las entradas de los nodos: ruta
+"node.<id>.<clave>" (`nodePath`, `inputAnimPath`, `CompAnimHost::nodeInput`, `compNodeRegistry()`), I / Alt+I en el
+nodo (`NodeHost::animState` / `keyframe`). El Oscilador y el Aleatorio integran su entrada animada en el tiempo
+(`EvalContext::integrate`, `setupIntegrals`).
+Recorrido pluma y Editor de gráficas (rama `feature/recorrido-pluma`, sale de `feature/propiedades-nodo`, formato 10):
+categoría de nodos «Animación» (`animationNodeTypes`, `src/modules/path/PenPath.*`). El nodo "penPath" guarda su trazo
+en `Node::data` (`readPenPath` / `writePenPath`) y `PenPathEditor` lo edita en el visor mientras es el nodo activo
+(`ofApp::activePenNode`; `update` va antes que `emitters.viewer`, que no recibe el ratón, y `draw` después). Se añade
+con la entrada del host (`CompNodeHost::addEntries`) para que salga con keyframes de Progreso 0 % / 100 %.
+Keyframes con asas Bézier (`Keyframe::customIn/Out`, `influenceIn/Out`, `slopeIn/Out`; `outHandle` / `inHandle`
+dan las automáticas si no están puestas); el Editor de gráficas es un modo de `TimelineEditor` (`graph`,
+`toggleGraph`, `dragHandle`, `shiftValues`; Mayús+F3).
 **Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, transformar capas, ambilight o audio).

@@ -61,7 +61,15 @@ struct Emitter {
 	bool enabled = true;
 	bool solo = false;
 	uint32_t seed = 1;               // aleatorio propio: único en el proyecto
+	// Explosión: no se guarda en el emisor. La pone el nodo Explosión conectado a la Apertura (evaluateComp). Cada
+	// gota, disparo o chorro sale en burstRays rayos a la vez, repartidos por la Apertura (360° = en todas las
+	// direcciones). No vale para la Cometa.
+	int burstRays = 0;               // 0 = sin explosión
+	float burstShock = 0.0f;         // onda expansiva: empujón hacia fuera al empezar, que aparta el líquido de alrededor
+	float burstIrregularity = 0.0f;  // 0 = rayos iguales y repartidos por igual; 1 = cada uno con su dirección y su fuerza
 };
+
+constexpr int kMaxBurstRays = 48;
 
 // Emisores equivalentes a las fuentes automáticas de la versión 0.1 (para convertir proyectos antiguos).
 // direction: 0 abajo, 1 arriba, 2 lado, 3 diagonal. aspect = ancho / alto de la salida.
@@ -161,6 +169,19 @@ ofFloatColor scaleSaturation(const ofFloatColor& c, float k);
 // parecido al vídeo de referencia de Gonzalo. aspect = ancho / alto de la salida.
 void inkShotsExample(float aspect, FluidParams& fluid, std::vector<Emitter>& emitters);
 
+// Colisión (nodo Colisión): el líquido de unos emisores, o el de Fluidos enteros, se aparta del líquido de los demás
+// conectados al mismo nodo en vez de atravesarlo. Cada nodo Colisión es un grupo (hasta 4). Un «cuerpo» es el líquido
+// de un emisor (hasta 4 por Fluido: cada uno en un canal de la textura de cuerpos) o el Fluido entero (su tinta).
+constexpr int kMaxCollisionGroups = 4;
+struct FluidCollision {
+	std::map<uint32_t, int> channel;            // semilla del emisor -> canal (0..3)
+	int channelGroup[4] = { -1, -1, -1, -1 };   // grupo de cada canal (-1 = libre)
+	int wholeGroup = -1;                        // grupo del Fluido entero (-1 = no choca entero)
+	float strength[kMaxCollisionGroups] = { 0.0f, 0.0f, 0.0f, 0.0f }; // Fuerza de cada grupo
+	bool hasBodies() const;                     // algún emisor con canal
+	bool active() const;                        // algo de este Fluido choca
+};
+
 // Simulación de fluidos 2D en la GPU (Navier-Stokes, "stable fluids").
 // La física se calcula a baja resolución; render() dibuja a cualquier tamaño.
 class FluidSim {
@@ -171,7 +192,15 @@ public:
 	bool setup(int outW, int outH, int quality);
 	void reset(uint32_t seed);
 	// emitters: los que sueltan líquido en este Fluido (los ocultos y los que no van en «Solo», ya quitados).
-	void update(float dt, const FluidParams& p, const std::vector<Emitter>& emitters);
+	// collision y total (Colisión): los cuerpos de este Fluido y la suma de los de todos los Fluidos por grupo (un
+	// canal por grupo, de addBodies), del principio del paso. nullptr = sin colisión.
+	void update(float dt, const FluidParams& p, const std::vector<Emitter>& emitters,
+		const FluidCollision* collision = nullptr, const ofTexture* total = nullptr);
+	// Colisión: suma los cuerpos de este Fluido en total (un canal por grupo), con mezcla aditiva. Antes de update.
+	void addBodies(ofFbo& total, const FluidCollision& collision);
+	// Texturas de la simulación (RGBA de 16 bits, sin repetir) y borrarlas.
+	static void allocate(ofFbo& f, int w, int h);
+	static void clear(ofFbo& f);
 	// view: parte de la imagen que se dibuja en target (x, y, ancho, alto; 0..1 con y hacia arriba).
 	// Por defecto, la imagen entera. El visor ampliado dibuja solo lo que se ve.
 	// Sale con transparencia (color premultiplicado): fuera del líquido no hay nada; la sombra es negro a medias.
@@ -211,15 +240,26 @@ private:
 		glm::vec2 cometPos { 0.0f };
 		uint64_t cometStep = ~uint64_t(0); // aún en ningún paso
 		float cometSpeed = 0.0f;
+		// Explosión: los rayos del disparo en curso (cada uno avanza como un disparo).
+		struct Ray {
+			glm::vec2 pos { 0.0f }, dir { 0.0f };
+			float push = 0, radius = 0, left = 0;
+			ofFloatColor color;
+		};
+		std::vector<Ray> rays;
 		float rnd() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng); }
+	};
+	// Una mancha de muchas que se pintan en una sola pasada (los rayos de una explosión).
+	struct Blob {
+		glm::vec2 pos { 0.0f };
+		glm::vec4 value { 0.0f };
+		float radius = 0.0f;
 	};
 
 	bool buildShaders();
 	// Unir bordes: las texturas se repiten en horizontal (lo que sale por la derecha entra por la izquierda).
 	void setWrap(bool on);
 	glm::vec2 wrapPos(glm::vec2 p) const;   // con los bordes unidos, x vuelve a 0..1
-	void allocate(ofFbo& f, int w, int h);
-	void clear(ofFbo& f);
 	void pass(ofShader& sh, ofFbo& target, const std::function<void(ofShader&)>& uniforms);
 	// replaceVel: la velocidad se fija (chorro constante) en vez de sumarse.
 	void splat(float x, float y, float vx, float vy, const ofFloatColor& col, float amount, float radius, bool replaceVel = false);
@@ -228,7 +268,15 @@ private:
 	// Una mancha en un campo (velocidad o tinta) a lo largo de a-b: suma value (replace 0) o lleva el campo hacia
 	// value (replace 1). strength multiplica la mancha (1 = la de siempre).
 	void splatField(Pair& field, glm::vec2 a, glm::vec2 b, const glm::vec4& value, float radius, float replace, float strength);
-	void emit(float dt, const std::vector<Emitter>& emitters);
+	// Tinta (y, si el emisor choca, su cuerpo): como splatField en dye.
+	void splatDye(glm::vec2 a, glm::vec2 b, const glm::vec4& value, float radius, float strength = 1.0f);
+	// Muchas manchas de una vez. replace: como en splat, pero donde se juntan varias el campo va hacia su media (en el
+	// centro de una explosión los rayos se compensan).
+	void splatMany(Pair& field, const std::vector<Blob>& blobs, bool replace);
+	void dyeMany(const std::vector<Blob>& blobs);
+	// Onda expansiva: empuja el líquido hacia fuera desde pos (magnitude en celdas por segundo).
+	void shockwave(glm::vec2 pos, float magnitude, float radius);
+	void emit(float dt, const std::vector<Emitter>& emitters, const FluidCollision* collision);
 	void emitShots(const Emitter& e, EmitterState& st, float dt);
 	void emitStream(const Emitter& e, EmitterState& st, float dt);
 	void emitComet(const Emitter& e, EmitterState& st, float dt);
@@ -240,12 +288,24 @@ private:
 	void spawnDrop(const Emitter& e, EmitterState& st);
 	void startShot(const Emitter& e, EmitterState& st);
 	void advanceShot(EmitterState& st, float dt);
+	// Explosión: dirección del rayo k de n (con su irregularidad), su color y el empujón al empezar.
+	float rayAngle(const Emitter& e, int k, int n, float jitter) const;
+	ofFloatColor rayColor(const Emitter& e, EmitterState& st, int k, int n, float baseHue);
+	void burstDrops(const Emitter& e, EmitterState& st);
+	void startBurst(const Emitter& e, EmitterState& st);
+	void advanceRays(EmitterState& st, float dt);
+	void burstShock(const Emitter& e, glm::vec2 pos);
 	void show(ofFbo& target, const FluidParams& p, float glowAmount, const glm::vec4& view = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
 	float buildGlow(const FluidParams& p); // devuelve el factor que normaliza el resplandor
 
 	ofShader shSplat, shAdvect, shDiv, shCurl, shVort, shForce, shPressure, shGrad, shScale, shEdge, shShow;
 	ofShader shGlowPre, shGlowDown, shGlowUp, shBall;
+	ofShader shSplatMany, shCollide, shBodies;
 	Pair vel, dye, pres;
+	// Colisión: el líquido de cada emisor que choca (un canal por emisor), a resolución de simulación.
+	Pair bodies;
+	bool bodiesUsed = false;
+	int bodyChannel = -1;         // canal del emisor que suelta líquido ahora (-1 = no choca)
 	ofFbo* shownDye = nullptr;    // la tinta que se dibuja: dye.read() o, con bolas de Cometa, dye.write()
 	ofFbo divergence, curlTex;
 	ofFbo look;                   // la imagen a resolución de tinta, de donde sale el resplandor

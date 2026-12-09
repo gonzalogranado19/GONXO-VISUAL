@@ -19,6 +19,28 @@ const std::vector<int>& timelineFpsPresets() {
 
 // ---------------------------------------------------------------------------------------------- Track
 
+KeyHandle outHandle(const Keyframe& a, const Keyframe& b) {
+	KeyHandle h;
+	if (a.customOut) {
+		h.influence = std::clamp(a.influenceOut, 0.01f, 1.0f);
+		h.slope = a.slopeOut;
+	} else if (!a.easeOut && b.frame != a.frame) {
+		h.slope = (b.value - a.value) / float(b.frame - a.frame); // lineal: en línea recta hacia el siguiente
+	}
+	return h;
+}
+
+KeyHandle inHandle(const Keyframe& a, const Keyframe& b) {
+	KeyHandle h;
+	if (b.customIn) {
+		h.influence = std::clamp(b.influenceIn, 0.01f, 1.0f);
+		h.slope = b.slopeIn;
+	} else if (!b.easeIn && b.frame != a.frame) {
+		h.slope = (b.value - a.value) / float(b.frame - a.frame);
+	}
+	return h;
+}
+
 NodeValue Track::evaluate(double frame) const {
 	if (keys.empty()) return NodeValue(0.0f);
 	if (frame <= keys.front().frame) return keys.front().value;
@@ -30,13 +52,45 @@ NodeValue Track::evaluate(double frame) const {
 	const Keyframe& a = *(next - 1);
 	if (a.hold) return a.value;
 	const double span = double(b.frame - a.frame);
-	const double t = span > 0.0 ? (frame - a.frame) / span : 1.0;
-	// Curva de Hermite: pendiente 1 = lineal, 0 = suavizado (empieza o llega despacio).
-	const double m0 = a.easeOut ? 0.0 : 1.0;
-	const double m1 = b.easeIn ? 0.0 : 1.0;
-	const double t2 = t * t, t3 = t2 * t;
-	const double f = (-2.0 * t3 + 3.0 * t2) + (t3 - 2.0 * t2 + t) * m0 + (t3 - t2) * m1;
-	return a.value + (b.value - a.value) * float(f);
+	const double u = span > 0.0 ? (frame - a.frame) / span : 1.0;
+	// Curva Bézier entre los dos keyframes: en el tiempo va de 0 a 1 con las asas en la Influencia de cada lado; en
+	// el valor, cada asa sale con su inclinación. Con las asas de lineal o suavizado (Influencia 1/3) es la curva de
+	// siempre.
+	const KeyHandle ho = outHandle(a, b), hi = inHandle(a, b);
+	const double x1 = ho.influence, x2 = 1.0 - hi.influence;
+	double t = u;
+	if (std::abs(x1 - 1.0 / 3.0) > 1e-6 || std::abs(x2 - 2.0 / 3.0) > 1e-6) {
+		// El t de la curva que cae en este momento (x(t) = u): Newton y, si no converge, partir por la mitad.
+		const auto bx = [&](double s) {
+			const double r = 1.0 - s;
+			return 3.0 * r * r * s * x1 + 3.0 * r * s * s * x2 + s * s * s;
+		};
+		bool ok = false;
+		for (int i = 0; i < 8; ++i) {
+			const double r = 1.0 - t;
+			const double dx = 3.0 * r * r * x1 + 6.0 * r * t * (x2 - x1) + 3.0 * t * t * (1.0 - x2);
+			const double err = bx(t) - u;
+			if (std::abs(err) < 1e-7) {
+				ok = true;
+				break;
+			}
+			if (std::abs(dx) < 1e-9) break;
+			t = std::clamp(t - err / dx, 0.0, 1.0);
+		}
+		if (!ok) {
+			double lo = 0.0, hi2 = 1.0;
+			for (int i = 0; i < 40; ++i) {
+				t = 0.5 * (lo + hi2);
+				if (bx(t) < u) lo = t;
+				else hi2 = t;
+			}
+		}
+	}
+	const double r = 1.0 - t;
+	const double w0 = r * r * r, w1 = 3.0 * r * r * t, w2 = 3.0 * r * t * t, w3 = t * t * t;
+	const NodeValue y1 = a.value + ho.slope * float(ho.influence * span);
+	const NodeValue y2 = b.value - hi.slope * float(hi.influence * span);
+	return a.value * float(w0) + y1 * float(w1) + y2 * float(w2) + b.value * float(w3);
 }
 
 Keyframe* Track::find(int frame) {
@@ -138,7 +192,14 @@ std::vector<int> Animation::keyFrames() const {
 
 void Animation::rescale(double factor) {
 	for (auto& t : tracks) {
-		for (auto& k : t.keys) k.frame = std::max(int(std::lround(k.frame * factor)), 0);
+		for (auto& k : t.keys) {
+			k.frame = std::max(int(std::lround(k.frame * factor)), 0);
+			// Las inclinaciones van por fotograma: con más fotogramas por segundo, menos por fotograma.
+			if (factor > 0.0) {
+				k.slopeIn /= float(factor);
+				k.slopeOut /= float(factor);
+			}
+		}
 		t.sort();
 	}
 }
@@ -171,6 +232,9 @@ ofJson animationToJson(const Animation& a) {
 			if (k.easeIn) jk["easeIn"] = true;
 			if (k.easeOut) jk["easeOut"] = true;
 			if (k.hold) jk["hold"] = true;
+			// Asas puestas a mano: [influencia, inclinación r, g, b].
+			if (k.customIn) jk["in"] = ofJson::array({ k.influenceIn, k.slopeIn.x, k.slopeIn.y, k.slopeIn.z });
+			if (k.customOut) jk["out"] = ofJson::array({ k.influenceOut, k.slopeOut.x, k.slopeOut.y, k.slopeOut.z });
 			keys.push_back(jk);
 		}
 		tracks.push_back({ { "path", t.path }, { "keys", keys } });
@@ -193,6 +257,18 @@ Animation animationFromJson(const ofJson& j) {
 			k.easeIn = jk.value("easeIn", false);
 			k.easeOut = jk.value("easeOut", false);
 			k.hold = jk.value("hold", false);
+			const auto handle = [&](const char* key, bool& custom, float& influence, NodeValue& slope) {
+				const ofJson h = jk.value(key, ofJson());
+				if (!h.is_array() || h.size() < 4) return;
+				for (const auto& x : h) {
+					if (!x.is_number()) return;
+				}
+				custom = true;
+				influence = std::clamp(h[0].get<float>(), 0.01f, 1.0f);
+				slope = { h[1].get<float>(), h[2].get<float>(), h[3].get<float>() };
+			};
+			handle("in", k.customIn, k.influenceIn, k.slopeIn);
+			handle("out", k.customOut, k.influenceOut, k.slopeOut);
 			t.keys.push_back(k);
 		}
 		if (t.keys.empty() || a.track(t.path)) continue;

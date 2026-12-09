@@ -40,6 +40,7 @@ private:
 	uint32_t seedFor(uint32_t fluid) const;
 
 	std::map<uint32_t, Entry> sims; // por id de Fluido
+	ofFbo collisionTotal;           // Colisión: lo que choca de todos los Fluidos, un canal por grupo
 	int outW = 0, outH = 0;
 	uint32_t seed = 0;
 	int simFrame = 0;

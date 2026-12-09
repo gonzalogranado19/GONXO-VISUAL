@@ -351,7 +351,19 @@ void EmitterEditor::drawEmitter(ImDrawList* dl, const Emitter& e, bool isSelecte
 	// Flecha: ángulo = dirección, longitud = empuje. Las líneas finas marcan la apertura del chorro.
 	const glm::vec2 tip = g.tip;
 	const float len = glm::length(tip - c);
-	if (e.spread > 0.5f) {
+	if (e.burstRays > 0) {
+		// Explosión: un rayo fino por cada chorro que sale a la vez (sin la irregularidad, que cambia en cada disparo).
+		const int n = std::min(e.burstRays, kMaxBurstRays);
+		const float spread = std::clamp(e.spread, 0.0f, 360.0f);
+		const bool full = spread >= 359.5f;
+		for (int k = 0; k < n; ++k) {
+			float a = e.angle;
+			if (full) a += 360.0f * float(k) / float(n);
+			else if (n > 1) a += -0.5f * spread + spread * float(k) / float(n - 1);
+			const glm::vec2 d = dirAt(g.flat, a);
+			dl->AddLine(iv(c + d * base), iv(c + d * std::max(len * 0.6f, base + 8.0f)), faint, 1.0f);
+		}
+	} else if (e.spread > 0.5f) {
 		for (float s : { -0.5f, 0.5f }) {
 			const glm::vec2 d = dirAt(g.flat, e.angle + s * std::min(e.spread, 360.0f));
 			dl->AddLine(iv(c + d * base), iv(c + d * std::max(len * 0.8f, base + 6.0f)), faint, 1.0f);
@@ -448,6 +460,7 @@ bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, c
 		renaming = -1;
 		const Hit h = showOverlays ? hitTest(list, mouse) : Hit {};
 		selected = h.index;
+		++picks;
 		drag = h.part;
 		if (h.index >= 0) {
 			dragStart = list[h.index];
@@ -602,13 +615,16 @@ bool EmitterEditor::add(std::vector<Emitter>& list, int mode, int shape, glm::ve
 	e.name = nextName(list, emitterModeBaseName(mode));
 	list.push_back(e);
 	selected = int(list.size()) - 1;
+	++picks;
 	renaming = -1;
 	return true;
 }
 
 bool EmitterEditor::duplicateSelected(std::vector<Emitter>& list) {
 	if (!hasSelection(list)) return false;
-	return duplicate(list, list[selected].seed) != 0;
+	if (!duplicate(list, list[selected].seed)) return false;
+	++picks; // la copia queda elegida (desde el visor o la lista; desde los nodos lo decide el editor de nodos)
+	return true;
 }
 
 bool EmitterEditor::deleteSelected(std::vector<Emitter>& list) {
@@ -768,7 +784,7 @@ bool angleDial(const char* label, float& degrees, const char* helpText) {
 }
 
 //--------------------------------------------------------------
-bool EmitterEditor::panel(std::vector<Emitter>& list, float aspect) {
+bool EmitterEditor::listPanel(std::vector<Emitter>& list, float aspect) {
 	bool changed = false;
 	if (!hasSelection(list)) selected = -1;
 	if (renaming >= int(list.size())) renaming = -1;
@@ -809,6 +825,7 @@ bool EmitterEditor::panel(std::vector<Emitter>& list, float aspect) {
 				const std::string label = std::string(e.type == Emitter::Line ? "/  " : "o  ") + e.name + note;
 				if (ImGui::Selectable(label.c_str(), selected == i, ImGuiSelectableFlags_AllowDoubleClick)) {
 					selected = i;
+					++picks;
 					grabbing = false;
 					if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
 						renaming = i;
@@ -849,17 +866,13 @@ bool EmitterEditor::panel(std::vector<Emitter>& list, float aspect) {
 	if (ImGui::Button("Borrar", ImVec2(bw, 0))) changed |= deleteSelected(list);
 	tooltip("Borrar el emisor seleccionado (en el visor: X o Supr)");
 	ImGui::EndDisabled();
-
-	if (!hasSelection(list)) {
-		ImGui::Spacing();
-		ImGui::TextDisabled(list.empty() ? "No hay emisores. Pon el ratón en el visor y pulsa Mayús+A."
-		                                       : "Selecciona un emisor en el visor o en la lista.");
-		return changed;
-	}
-	ImGui::Spacing();
-	ImGui::SeparatorText(list[selected].name.c_str());
-	changed |= emitterProperties(list[selected], aspect);
+	if (list.empty()) ImGui::TextDisabled("No hay emisores. Pon el ratón en el visor y pulsa Mayús+A.");
 	return changed;
+}
+
+bool EmitterEditor::selectedPanel(std::vector<Emitter>& list, float aspect) {
+	if (!hasSelection(list)) return false;
+	return emitterProperties(list[selected], aspect);
 }
 
 //--------------------------------------------------------------
@@ -1047,6 +1060,9 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		help(mode == Emitter::Stream
 			? "Cuánto se mueve la boca del chorro de lado a lado, como una manguera que se agita. 0° = recto."
 			: "Ancho del chorro. 0° = todas en la misma dirección; 360° = en cualquier dirección.");
+		if (now.burstRays > 0) {
+			ImGui::TextDisabled("Explosión: %d rayos a la vez (nodo Explosión).", now.burstRays);
+		}
 		changed |= slider("push", now.push, label("push"), &e.push, 0.0f, kPushReference, "%.0f", ImGuiSliderFlags_None);
 		help(mode == Emitter::Single ? "Fuerza del disparo: lo rápido y lejos que sale. Es la longitud de la flecha en el visor."
 			: drops ? "Fuerza con la que salen las gotas. Es la longitud de la flecha en el visor."

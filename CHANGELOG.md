@@ -5,6 +5,56 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
 
 ## [Sin publicar]
 
+### Añadido
+- Nueva sección **Efectos** en el menú Añadir del panel Nodos, con dos nodos:
+- **Explosión**: conecta su salida a la Apertura de un Emisor (sección Chorro) y cada disparo, gota o chorro sale
+  en muchos rayos a la vez, en todas las direcciones (Apertura 360°) o en abanico. Ajustes: Rayos (3 a 48),
+  Apertura, Onda expansiva (el empujón hacia fuera que aparta el líquido de alrededor) e Irregularidad (cada rayo
+  con su dirección, su fuerza y su largo). Con Disparo único es una sola explosión en su Momento; con Disparos, una
+  cada Separación; con Gotas, un anillo de gotas; con Chorro continuo, un aspersor de chorros finos. Con color Al
+  azar cada rayo tiene su color y con Rueda los rayos dan la vuelta a la rueda. En el visor, el emisor enseña sus
+  rayos, y en Propiedades se avisa de cuántos salen. La Cometa no explota.
+- **Colisión**: el líquido de lo que conectes choca en vez de atravesarse: se frena, se aparta y se abre de lado.
+  Conecta dos o más Emisores a «Emisores» (aunque estén en Fluidos distintos) o la Imagen de dos o más Fluidos a
+  «Fluidos» (choca todo su líquido). Fuerza: 0 = se atraviesan, 1 = chocan, más = además se apartan con más fuerza.
+  Hasta 4 nodos Colisión por composición y 4 emisores que chocan por Fluido. El resultado es el mismo en cada
+  fotograma, también al exportar.
+- Explosión y Colisión tienen una salida verde **Imagen** para llevarlas a la Salida (o a Mezclar imágenes), como
+  en Blender: deja pasar la imagen de los Fluidos del efecto (el Fluido donde explota el emisor; los Fluidos que
+  chocan, uno encima de otro). Silenciado (M), el efecto se apaga pero la imagen sigue pasando.
+- **Keyframes en los nodos**: las entradas de cualquier nodo (Frecuencia, Fase, Mínimo y Máximo del Oscilador; las
+  del Aleatorio, el Valor, la Explosión, la Colisión, Mezclar imágenes…) se animan como el resto: rombo en
+  Propiedades, o I con el ratón encima del valor en el propio nodo (Alt+I lo quita). El valor se tiñe de verde si
+  está animado y de amarillo con keyframe en este fotograma, y aparece en la línea de tiempo como «Oscilador /
+  Frecuencia» («Oscilador 2» si hay varios). Al cambiar la Frecuencia del Oscilador con keyframes la onda acelera o
+  frena suave, sin saltos. Duplicar, copiar y pegar un nodo se lleva sus keyframes.
+- Nueva sección **Animación** en el menú Añadir del panel Nodos, con el nodo **Recorrido pluma**: un trazo que se
+  dibuja en el visor como con la Pluma de After Effects (clic pone un punto, arrastrar lo curva, clic en la curva
+  añade uno en medio, Alt+clic esquina o suave, clic en el primero lo cierra, X borra el punto, Esc termina) y un
+  punto que lo recorre. Sus salidas Posición X / Y (y Dirección) se conectan a las de un Emisor para que vaya por el
+  trazo. Su Progreso (0 a 100 %) sale ya animado del principio al final del área de trabajo; «Velocidad constante»
+  lo recorre siempre igual de rápido. En Propiedades, cuántos puntos tiene y «Borrar el trazo».
+- **Editor de gráficas** en la línea de tiempo, como el de After Effects y Blender: clic derecho sobre los
+  keyframes › Editor de gráficas (o Mayús+F3, o el botón «Gráficas»). Enseña la curva de cada parámetro animado con
+  el valor en vertical; los keyframes seleccionados enseñan sus asas, que se arrastran para cambiar cómo acelera y
+  frena la animación (con Alt, cada asa por separado). Los keyframes se mueven en el tiempo y en el valor (Mayús:
+  solo en una dirección). A la izquierda se elige qué curvas se ven. F9, Lineal y los demás suavizados devuelven las
+  asas a como eran. Los keyframes con la curva cambiada se dibujan como suavizados.
+- Formato de proyecto 10 (el trazo del Recorrido pluma y las asas de los keyframes). Los proyectos anteriores se
+  abren igual.
+
+### Cambiado
+- **Propiedades enseña solo lo seleccionado**, como el panel N de Blender: el nodo activo del panel Nodos (o el
+  emisor elegido en el visor) y debajo lo de toda la composición (Composición, Emisores, Salida, Exportar y
+  Simulación). Fluido: estilo, gravedad, movimiento, superficie y resplandor; Emisor: todos sus ajustes; Salida:
+  Fondo y tipo de salida (y la Esfera si es equirectangular); cualquier otro nodo: sus opciones, sus entradas con
+  keyframes y lo que da ahora. Sin nada seleccionado, un aviso. La lista de emisores (Añadir, Duplicar, Borrar)
+  está en la sección plegable **Emisores**.
+
+### Corregido
+- Panel Nodos: al añadir un nodo con el ratón fuera de la ventana (Intro en el buscador), el nodo se quedaba en un
+  sitio no válido, invisible, y así se guardaba en el proyecto. Ahora aparece en el centro del panel.
+
 ## [0.9.0] - 2026-12-07
 
 Salida equirectangular para pantallas esféricas, vídeos 360° y cúpulas, con vista de la esfera en 3D en el visor.

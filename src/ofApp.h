@@ -9,6 +9,7 @@
 #include "modules/fluid/EmitterEditor.h"
 #include "modules/fluid/FluidNodes.h"
 #include "modules/fluid/FluidSim.h"
+#include "modules/path/PenPath.h"
 #include "modules/sphere/SphereRender.h"
 
 #include <deque>
@@ -41,6 +42,14 @@ private:
 	gv::ViewMap viewerMap(const ImVec2& imageMin, const ImVec2& size) const;
 	void drawProperties();
 	void drawCompProperties(gv::Composition& c, bool& changed);   // composición de nodos abierta
+	// Propiedades del nodo activo, según su tipo (Fluido, Emisor, Salida u otro nodo).
+	void drawFluidProperties(gv::Composition& c, bool& changed);
+	void drawOutputNodeProperties(gv::Composition& c, const gv::Node& n, bool& changed);
+	void drawNodeProperties(gv::Composition& c, int nodeId, bool& changed); // los demás: sus opciones y entradas
+	// Nodo Recorrido pluma activo de la composición abierta (su trazo se edita en el visor), o nullptr.
+	gv::Node* activePenNode(gv::Composition& c);
+	// Un emisor elegido en el visor o en la lista pasa a ser el nodo activo (lo que enseña Propiedades).
+	void syncEmitterPick(gv::Composition& c);
 	void drawGeneralProperties(bool& changed);                     // composición general abierta
 	void drawCommonSections(bool& changed);                        // Salida, Exportar y Simulación
 	void drawExportSection();
@@ -146,12 +155,15 @@ private:
 	ofxImGui::Gui gui;
 	gv::ProjectData project;
 	gv::EmitterEditor emitters;
+	gv::PenPathEditor penEditor; // el trazo del Recorrido pluma seleccionado, en el visor
 	gv::NodeRegistry nodeTypes;
 	gv::NodeEditor nodeEditor;
 	gv::TimelineEditor timelineEditor;
 	gv::CompDrive drive;        // la composición abierta en el fotograma actual (animación + nodos)
 	uint32_t openComp = 1;      // 0 = composición general
 	uint32_t activeFluid = 1;   // el Fluido que se edita en Propiedades
+	unsigned seenPicks = 0;     // emisores elegidos en el visor ya pasados al editor de nodos (pickCount)
+	uint32_t pendingPick = 0;   // emisor elegido cuyo nodo aún no existe (se crea al terminar la edición)
 	uint32_t selectedLayer = 0; // capa seleccionada en la composición general
 	std::map<uint32_t, int> compFrames; // cabezal de cada composición (0 = la general) mientras no está abierta
 	std::map<uint32_t, std::unique_ptr<gv::CompPlayer>> compPlayers;  // por composición

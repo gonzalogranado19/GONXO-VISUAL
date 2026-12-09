@@ -24,6 +24,12 @@ public:
 	void reset(bool frame);
 	// Mensaje para el panel Información (se vacía al leerlo).
 	std::string takeMessage();
+	// Nodo activo, como en Blender: el último en el que se hizo clic (si sigue seleccionado) o el único seleccionado.
+	// 0 = ninguno. Es el que enseña el panel Propiedades.
+	int activeNode() const;
+	// Selección desde fuera (un emisor elegido en el visor): solo ese nodo, sin avisar al anfitrión.
+	void selectOnly(int id);
+	void clearSelection();
 
 private:
 	enum class Mode { None, Move, Box, Link, Knife, Pan, RightClick, Grab };
@@ -88,6 +94,7 @@ private:
 
 	// Selección, orden de dibujo (el último encima) y secciones abiertas ("id/sección")
 	std::set<int> selected;
+	int active = 0;
 	std::vector<int> order;
 	std::set<std::string> openSections;
 	std::vector<std::string> autoOpened; // secciones abiertas solas al pasar un cable por encima
@@ -103,6 +110,8 @@ private:
 	bool moved = false, boxAdd = false;
 	int clickNode = 0;
 	int hoverTop = 0; // nodo de arriba bajo el ratón en este fotograma
+	int hoverNode = 0;        // entrada con valor bajo el ratón (para I / Alt+I)
+	std::string hoverInput;
 	SocketRef linkFrom;
 	std::vector<ImVec2> knife;
 	bool openAdd = false, searchFocus = false;

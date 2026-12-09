@@ -129,9 +129,28 @@ void CompPlayer::step(const Composition& c, const NodeRegistry& reg) {
 	const float dt = 1.0f / float(fps * n);
 	for (int k = 0; k < n; ++k) {
 		const CompDrive d = compDriveAt(c, reg, simFrame + double(k) / n);
+		// Colisión: primero se suma lo que choca de todos los Fluidos (como está ahora); después avanza cada uno. Así
+		// da igual en qué orden se calculan y el mismo fotograma sale siempre igual.
+		const ofTexture* total = nullptr;
+		glm::ivec2 size(0);
 		for (auto& entry : sims) {
 			const FluidLive* live = d.fluid(entry.first);
-			if (live) entry.second.sim->update(dt * live->params.speed, live->params, live->emitters);
+			if (live && live->collision.active() && entry.second.sim->isReady()) size = glm::max(size, entry.second.sim->simSize());
+		}
+		if (size.x > 0) {
+			if (!collisionTotal.isAllocated() || int(collisionTotal.getWidth()) != size.x || int(collisionTotal.getHeight()) != size.y) {
+				FluidSim::allocate(collisionTotal, size.x, size.y);
+			}
+			FluidSim::clear(collisionTotal);
+			for (auto& entry : sims) {
+				const FluidLive* live = d.fluid(entry.first);
+				if (live && live->collision.active()) entry.second.sim->addBodies(collisionTotal, live->collision);
+			}
+			total = &collisionTotal.getTexture();
+		}
+		for (auto& entry : sims) {
+			const FluidLive* live = d.fluid(entry.first);
+			if (live) entry.second.sim->update(dt * live->params.speed, live->params, live->emitters, &live->collision, total);
 		}
 	}
 	++simFrame;

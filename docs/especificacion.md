@@ -73,6 +73,8 @@ otro nodo (un oscilador mueve un color o un tamaño). La escena se evalúa una v
 | Rampa de color | Aspecto | Degradado como el ColorRamp de Blender |
 | Mezclar | Composición | Une dos imágenes con modos de fusión |
 | Desenfoque / Glow | Efecto | Postprocesado básico |
+| Explosión | Efectos | En la Apertura de un Emisor: cada disparo sale en muchos rayos a la vez (hecho) |
+| Colisión | Efectos | El líquido de los Emisores o Fluidos conectados choca en vez de atravesarse (hecho) |
 | Salida | Opciones de salida | Lo que se ve en el visor y lo que se renderiza |
 | Salida equirectangular | Opciones de salida | La composición puesta en una esfera: imagen 2:1 para pantallas esféricas, 360° y cúpulas (hecho) |
 | Ambilight | Salida | Lee zonas de la imagen y envía el color a los LEDs |
@@ -85,6 +87,28 @@ grupos (Ctrl+G) y ver la salida de un nodo (Ctrl+Mayús+clic). Desde la v0.5, lo
 emisores se animan también con keyframes (rombo o I en Propiedades). **En la v0.7** (`docs/plan-v0.7.md`) una
 composición puede tener varios nodos Fluido, cada uno con su estilo y sus emisores, y existe **Mezclar imágenes**
 (Normal, Añadir, Pantalla, Multiplicar, Aclarar y Opacidad) para combinarlos antes de la Salida, que tiene el fondo.
+
+**Efectos (después de la v0.9):** sección «Efectos» del menú Añadir, sin cambio de formato (son nodos normales).
+**Explosión** se conecta a la Apertura de un Emisor (un cable directo); su salida lleva la Apertura y, además, el
+emisor recibe Rayos (3-48), Onda expansiva e Irregularidad. Cada tipo de emisor la usa a su manera: Disparo único y
+Disparos sueltan todos los rayos a la vez y cada uno avanza como un disparo; Gotas, un anillo de gotas; Chorro
+continuo, un aspersor de chorros finos (repartiéndose el líquido para que no se sature). La Cometa no explota.
+**Colisión** hace que el líquido de lo conectado choque: cada Fluido guarda, a la resolución de la simulación, lo
+que lleva de cada emisor que choca (hasta 4 por Fluido) o usa su tinta entera (entrada «Fluidos»); antes de cada
+paso se suma lo de todos los Fluidos de la composición y cada cuerpo deja de avanzar hacia el líquido de los otros
+de su grupo y se aparta con un empujón acotado (estable con cualquier Fuerza). Hasta 4 nodos Colisión (grupos) por
+composición. Los dos tienen una salida Imagen que deja pasar la de sus Fluidos (el del emisor que explota; los que
+chocan, con Mezclar Normal uno encima de otro), también silenciados. Pendiente: que el choque pinte (salpicaduras o mezcla de color en el borde) y Colisión con máscaras.
+
+**Propiedades del nodo y keyframes en los nodos (después de la v0.9, sin cambio de formato):** Propiedades enseña
+solo el nodo activo (el último seleccionado en el panel Nodos, o el emisor elegido en el visor o en la lista), como
+el panel N de Blender, y debajo lo de toda la composición (Composición, lista de Emisores, Salida, Exportar,
+Simulación). Fluido, Emisor y Salida tienen sus secciones de siempre (el Fondo y el tipo de salida están en la
+Salida); los demás nodos, sus opciones, sus entradas y lo que dan ahora. Toda entrada de número o color de un nodo
+lleva keyframes (ruta `node.<id>.<clave>`; las del Fluido, Emisor y Salida siguen con las suyas): rombo en
+Propiedades o I / Alt+I encima del valor en el nodo. Lo que se acumula en el tiempo (la fase del Oscilador, el
+cambio del Aleatorio) suma la curva de keyframes en vez de multiplicar por el tiempo, para que cambiar la
+Frecuencia no haga saltar la onda.
 
 ## Línea de tiempo
 
@@ -103,12 +127,28 @@ nombre, borrar). Cada composición tiene su escena de nodos, keyframes, fondo, d
 todo el proyecto. La Composición general está hecha de capas: se crean arrastrando una composición a su línea de
 tiempo o al visor, y se mueven, recortan, ocultan, ponen en solo y ordenan; tienen Opacidad (con keyframes) y
 Fusión. Cada capa reproduce su composición desde el fotograma 0 en su «Empieza en», así que la misma composición
-puesta dos veces puede ir desfasada. Faltan editor de gráficas, expresiones, marcadores, keyframes en los nodos de control, transformar
-capas (posición, escala) y precomposiciones dentro de composiciones.
+puesta dos veces puede ir desfasada. Faltan expresiones, marcadores, transformar capas (posición, escala) y
+precomposiciones dentro de composiciones (el editor de gráficas y los keyframes en los nodos ya están, ver abajo).
 
 **Trayectoria en el visor** (con la Cometa): el emisor seleccionado que se mueve enseña su recorrido como el
 trazado de movimiento de After Effects, un punto por fotograma del área de trabajo (más separados = más rápido) y
 un cuadrado en cada keyframe de posición. Se oculta con los Overlays.
+
+**Editor de gráficas y Recorrido pluma (formato 10):** cada tramo entre dos keyframes es una curva Bézier cúbica,
+como en After Effects: cada keyframe tiene un asa de salida y otra de entrada con su influencia (qué parte del
+tramo ocupa, de 0,01 a 1) y su velocidad (unidades por fotograma). Sin tocar, las asas son las de siempre
+(influencia 1/3; Lineal = la pendiente del tramo, Suavizado = plana), así que los proyectos anteriores se ven
+igual; las cambiadas a mano se guardan en `in` / `out`. El Editor de gráficas (clic derecho › Editor de gráficas,
+Mayús+F3 o el botón «Gráficas») cambia las filas de la línea de tiempo por las curvas de lo seleccionado (los
+colores, un canal por curva) con el valor en vertical (se ajusta solo, quieto mientras se arrastra); los
+keyframes seleccionados enseñan sus asas: arrastrarlas cambia influencia y velocidad, y la otra asa sigue en línea
+si lo estaba (Alt las separa). F9, Lineal y los demás suavizados vuelven a las asas automáticas.
+El nodo **Recorrido pluma** (categoría Animación, `src/modules/path/`) guarda un trazo Bézier en el propio nodo
+(`Node::data`: puntos con sus asas, esquina o suave, y cerrado) dibujado en el visor con la herramienta Pluma
+mientras el nodo está seleccionado; su Progreso (0 a 100 %, con keyframes del principio al final del área de
+trabajo al crearlo) da la Posición X / Y y la Dirección del punto que lo recorre, por la longitud del trazo
+(velocidad constante) o por tramos. Conectado a la posición de un emisor, su trayectoria se ve en el visor; la
+Dirección conectada a la del emisor lo orienta hacia donde va.
 
 ## Render y exportación
 

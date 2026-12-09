@@ -1,4 +1,5 @@
 #include "NodeEditor.h"
+#include "core/anim/AnimUi.h"
 #include "imgui_stdlib.h"
 
 #include <algorithm>
@@ -137,14 +138,32 @@ bool NodeEditor::sectionOpen(int id, const std::string& section) const {
 }
 
 void NodeEditor::reset(bool frame) {
-	selected.clear();
 	mode = Mode::None;
 	moveStart.clear();
 	knife.clear();
 	if (frame) {
+		// Al abrir otra composición o proyecto. Al deshacer se conserva la selección (lo borrado sale solo de ella).
+		selected.clear();
+		active = 0;
 		needFrame = true;
 		frameMinZoom = 0.7f; // al abrir: que se pueda leer aunque no quepa todo
 	}
+}
+
+int NodeEditor::activeNode() const {
+	if (active && selected.count(active)) return active;
+	return selected.size() == 1 ? *selected.begin() : 0;
+}
+
+void NodeEditor::selectOnly(int id) {
+	selected = { id };
+	active = id;
+	bringToFront(id);
+}
+
+void NodeEditor::clearSelection() {
+	selected.clear();
+	active = 0;
 }
 
 std::string NodeEditor::takeMessage() {
@@ -453,28 +472,49 @@ bool NodeEditor::drawNode(Node& n, const NodeType* t, NodeHost& host, NodeEval& 
 						const float q = fs * 0.8f;
 						dl->AddRectFilled(ImVec2(L.max.x - padX - q * 1.6f, cy - q * 0.5f), ImVec2(L.max.x - padX, cy + q * 0.5f), toU32(ev.input(n, s)), 2.0f * zoom);
 					}
-				} else if (s.kind == SocketKind::Color) {
-					dl->AddText(font, fs, ImVec2(L.min.x + padX, ty), textCol, label.c_str());
-					const NodeValue v = ev.own(n, s);
-					float c[3] = { v.x, v.y, v.z };
-					ImGui::SetCursorScreenPos(ImVec2(L.max.x - padX - frameH * 1.6f, wy));
-					if (ImGui::ColorEdit3("##color", c, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) setValue(s, { c[0], c[1], c[2] });
-					if (!s.help.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) tip = s.help;
-				} else if (s.kind == SocketKind::Float) {
-					float f = ev.own(n, s).x;
-					ImGui::SetCursorScreenPos(ImVec2(L.min.x + padX, wy));
-					ImGui::SetNextItemWidth(innerW);
-					const std::string fmt = label + "  " + s.format;
-					bool edited;
-					if (s.free) {
-						edited = ImGui::DragFloat("##valor", &f, 0.01f + std::abs(f) * 0.005f, 0.0f, 0.0f, fmt.c_str());
-					} else {
-						ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
-						if (s.log) flags |= ImGuiSliderFlags_Logarithmic;
-						edited = ImGui::SliderFloat("##valor", &f, s.min, s.max, fmt.c_str(), flags);
+				} else if (s.kind == SocketKind::Color || s.kind == SocketKind::Float) {
+					// Animado: verde; con keyframe en este fotograma: amarillo (como en Blender y en Propiedades).
+					const int anim = host.animState(n, s);
+					if (anim > 0) {
+						const ImVec4 base = anim == 2 ? keyedColor() : animatedColor();
+						ImGui::PushStyleColor(ImGuiCol_FrameBg, base);
+						ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(base.x + 0.07f, base.y + 0.07f, base.z + 0.07f, 1.0f));
+						ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(base.x + 0.12f, base.y + 0.12f, base.z + 0.12f, 1.0f));
 					}
-					if (!s.help.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) tip = s.help;
-					if (edited) setValue(s, NodeValue(f));
+					bool edited = false;
+					NodeValue value = ev.own(n, s);
+					if (s.kind == SocketKind::Color) {
+						dl->AddText(font, fs, ImVec2(L.min.x + padX, ty), textCol, label.c_str());
+						float c[3] = { value.x, value.y, value.z };
+						ImGui::SetCursorScreenPos(ImVec2(L.max.x - padX - frameH * 1.6f, wy));
+						if (ImGui::ColorEdit3("##color", c, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
+							value = { c[0], c[1], c[2] };
+							edited = true;
+						}
+					} else {
+						float f = value.x;
+						ImGui::SetCursorScreenPos(ImVec2(L.min.x + padX, wy));
+						ImGui::SetNextItemWidth(innerW);
+						const std::string fmt = label + "  " + s.format;
+						if (s.free) {
+							edited = ImGui::DragFloat("##valor", &f, 0.01f + std::abs(f) * 0.005f, 0.0f, 0.0f, fmt.c_str());
+						} else {
+							ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
+							if (s.log) flags |= ImGuiSliderFlags_Logarithmic;
+							edited = ImGui::SliderFloat("##valor", &f, s.min, s.max, fmt.c_str(), flags);
+						}
+						value = NodeValue(f);
+					}
+					if (anim > 0) ImGui::PopStyleColor(3);
+					if (ImGui::IsItemHovered()) {
+						hoverNode = n.id;
+						hoverInput = s.key;
+					}
+					if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+						tip = s.help;
+						if (anim >= 0) tip += std::string(tip.empty() ? "" : "\n\n") + "I: keyframe en este fotograma · Alt+I: quitarlo";
+					}
+					if (edited) setValue(s, value);
 				} else {
 					// Imagen o Emisor: solo se conectan con un cable.
 					dl->AddText(font, fs, ImVec2(L.min.x + padX, ty), textCol, label.c_str());
@@ -547,12 +587,18 @@ bool NodeEditor::draw(NodeGraph& g, const NodeRegistry& reg, NodeHost& host, con
 	// G (mover) en curso: los nodos siguen al ratón. Clic o Intro confirma; clic derecho o Esc cancela.
 	bool clickUsed = false;
 	if (mode == Mode::Grab) {
-		const glm::vec2 d((mouse.x - grabMouse.x) / zoom, (mouse.y - grabMouse.y) / zoom);
-		for (const auto& kv : moveStart) {
-			Node* n = g.find(kv.first);
-			if (n && n->pos != kv.second + d) {
-				n->pos = kv.second + d;
-				changed = true;
+		// Con el ratón fuera de la ventana no hay posición: los nodos se quedan quietos (si no, saldrían a una
+		// posición no válida que se guardaría en el proyecto).
+		const bool mouseOk = ImGui::IsMousePosValid(&mouse);
+		if (!ImGui::IsMousePosValid(&grabMouse) && mouseOk) grabMouse = mouse;
+		if (mouseOk && ImGui::IsMousePosValid(&grabMouse)) {
+			const glm::vec2 d((mouse.x - grabMouse.x) / zoom, (mouse.y - grabMouse.y) / zoom);
+			for (const auto& kv : moveStart) {
+				Node* n = g.find(kv.first);
+				if (n && n->pos != kv.second + d) {
+					n->pos = kv.second + d;
+					changed = true;
+				}
 			}
 		}
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)
@@ -573,6 +619,8 @@ bool NodeEditor::draw(NodeGraph& g, const NodeRegistry& reg, NodeHost& host, con
 	// Nodos y cables, a la escala del zoom.
 	const int top = hitNode(mouse);
 	hoverTop = top;
+	hoverNode = 0;
+	hoverInput.clear();
 	NodeEval ev(g, reg, ctx, &host);
 	{
 		const ImGuiStyle& st = ImGui::GetStyle();
@@ -738,7 +786,18 @@ bool NodeEditor::draw(NodeGraph& g, const NodeRegistry& reg, NodeHost& host, con
 
 	// Atajos de Blender con el ratón sobre el lienzo.
 	if (winHovered && !io.WantTextInput && !ImGui::IsAnyItemActive() && mode == Mode::None) {
-		if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_A)) {
+		const bool keyAdd = ImGui::IsKeyChordPressed(ImGuiKey_I);
+		const bool keyRemove = ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_I);
+		if ((keyAdd || keyRemove) && hoverNode) {
+			// I / Alt+I con el ratón sobre un valor: keyframe en este fotograma, como en Blender.
+			Node* n = g.find(hoverNode);
+			const NodeType* t = n ? reg.find(n->type) : nullptr;
+			const int i = t ? t->inputIndex(hoverInput) : -1;
+			if (i >= 0) {
+				if (host.animState(*n, t->inputs[i]) < 0) message = "Este valor no se puede animar con keyframes";
+				else changed |= host.keyframe(*n, t->inputs[i], keyAdd);
+			}
+		} else if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_A)) {
 			openAdd = true;
 		} else if (ImGui::IsKeyChordPressed(ImGuiKey_A)) {
 			for (const auto& n : g.nodes) selected.insert(n.id);
@@ -791,12 +850,14 @@ bool NodeEditor::draw(NodeGraph& g, const NodeRegistry& reg, NodeHost& host, con
 		}
 		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 13.0f);
 		const bool enter = ImGui::InputTextWithHint("##buscar", "Buscar...", &search, ImGuiInputTextFlags_EnterReturnsTrue);
-		const int id = addMenu(g, reg, host, toGraph(io.MousePos), search, enter);
+		// Sin ratón sobre la ventana (Intro con el ratón fuera), en el centro del lienzo.
+		const ImVec2 at = ImGui::IsMousePosValid() ? io.MousePos : ImVec2(origin.x + canvasSize.x * 0.5f, origin.y + canvasSize.y * 0.5f);
+		const int id = addMenu(g, reg, host, toGraph(at), search, enter);
 		if (id) {
 			// El nodo nuevo aparece bajo el ratón y lo sigue hasta hacer clic, como en Blender.
 			if (Node* n = g.find(id)) {
 				const NodeType* t = reg.find(n->type);
-				n->pos = toGraph(io.MousePos) - glm::vec2((t ? t->width : 150.0f) * 0.5f, headerU * 0.5f);
+				n->pos = toGraph(at) - glm::vec2((t ? t->width : 150.0f) * 0.5f, headerU * 0.5f);
 			}
 			syncOrder(g);
 			select(id, g, host);
@@ -846,10 +907,12 @@ bool NodeEditor::pressLeft(NodeGraph& g, NodeHost& host, const ImVec2& m) {
 		bringToFront(hit);
 		if (io.KeyShift && selected.count(hit)) {
 			selected.erase(hit); // Mayús+clic sobre uno seleccionado: se quita de la selección
+			if (active == hit) active = 0;
 			return false;
 		}
 		if (io.KeyShift) selected.insert(hit);
 		else if (!selected.count(hit)) selected = { hit };
+		active = hit;
 		if (Node* n = g.find(hit)) host.onSelect(*n);
 		clickNode = hit;
 		pressPos = m;
@@ -1015,6 +1078,7 @@ void NodeEditor::menuBar(NodeGraph& g, const NodeRegistry& reg, NodeHost& host) 
 //--------------------------------------------------------------
 void NodeEditor::select(int id, NodeGraph& g, NodeHost& host) {
 	selected = { id };
+	active = id;
 	bringToFront(id);
 	if (Node* n = g.find(id)) host.onSelect(*n);
 }
@@ -1081,6 +1145,8 @@ bool NodeEditor::duplicateSelected(NodeGraph& g, const NodeRegistry& reg, NodeHo
 		selected.insert(kv.second);
 		bringToFront(kv.second);
 	}
+	const auto a = copies.find(active);
+	active = a != copies.end() ? a->second : copies.rbegin()->second; // la copia del activo
 	startGrab(g);
 	return true;
 }
@@ -1148,6 +1214,7 @@ bool NodeEditor::paste(NodeGraph& g, NodeHost& host, glm::vec2 at) {
 		if (!g.find(id)) continue; // el anfitrión no ha podido pegarlo
 		selected.insert(id);
 		bringToFront(id);
+		active = id;
 		++count;
 	}
 	if (!count) {

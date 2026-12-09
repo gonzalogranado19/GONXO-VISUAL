@@ -29,13 +29,27 @@ const std::vector<int>& timelineFpsPresets();
 
 // Un keyframe. La forma de llegar a él (entrada) y de salir (salida), como en After Effects:
 // lineal por defecto, suavizado (Easy Ease, F9) o mantener (Hold: el valor no cambia hasta el siguiente).
+// En el Editor de gráficas cada lado tiene un asa, como las curvas de Blender y After Effects: su largo (Influencia,
+// parte del tramo hasta el keyframe vecino) y su inclinación (cuánto cambia el valor por fotograma). Mientras no se
+// toca a mano (custom = false), el asa sale de lineal o suavizado.
 struct Keyframe {
 	int frame = 0;
 	NodeValue value { 0.0f };
 	bool easeIn = false;
 	bool easeOut = false;
 	bool hold = false;
+	bool customIn = false, customOut = false;
+	float influenceIn = 1.0f / 3.0f, influenceOut = 1.0f / 3.0f; // de 0,01 a 1
+	NodeValue slopeIn { 0.0f }, slopeOut { 0.0f };               // unidades por fotograma
 };
+
+// Asa de un lado de un tramo (a → b), tal como se usa: la puesta a mano o la que sale de lineal / suavizado.
+struct KeyHandle {
+	float influence = 1.0f / 3.0f;
+	NodeValue slope { 0.0f };
+};
+KeyHandle outHandle(const Keyframe& a, const Keyframe& b);
+KeyHandle inHandle(const Keyframe& a, const Keyframe& b);
 
 // Los keyframes de un parámetro. path: qué parámetro anima ("fluid.glow", "emitter.3.x"...).
 struct Track {

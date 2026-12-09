@@ -38,8 +38,13 @@ public:
 	// Devuelve true si ha cambiado algún emisor.
 	bool viewer(std::vector<Emitter>& list, const ImVec2& imageMin, const ImVec2& imageSize, bool hovered, bool showOverlays,
 		const ViewMap* map = nullptr);
-	// Lista de emisores (como el Outliner) y propiedades del seleccionado. aspect = ancho / alto de la salida.
-	bool panel(std::vector<Emitter>& list, float aspect);
+	// Lista de emisores (como el Outliner), con Añadir, Duplicar y Borrar. aspect = ancho / alto de la salida.
+	bool listPanel(std::vector<Emitter>& list, float aspect);
+	// Propiedades del emisor seleccionado.
+	bool selectedPanel(std::vector<Emitter>& list, float aspect);
+	// Cuenta las veces que Gonzalo elige un emisor en el visor o en la lista (o en vacío, para no elegir ninguno),
+	// aunque sea el mismo: así el panel Propiedades sabe que tiene que enseñarlo.
+	unsigned pickCount() const { return picks; }
 	// Opciones del menú «Añadir». pos: dónde se crea, en coordenadas del visor (0..1).
 	bool addMenuItems(std::vector<Emitter>& list, glm::vec2 pos, float aspect);
 
@@ -112,6 +117,7 @@ private:
 	bool emitterProperties(Emitter& e, float aspect);
 
 	int selected = -1;
+	unsigned picks = 0;
 	glm::vec2 viewMin { 0.0f }, viewSize { 1.0f };
 	ViewMap vmap;              // cómo se ve la composición en este fotograma
 

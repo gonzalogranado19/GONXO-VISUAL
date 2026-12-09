@@ -115,6 +115,7 @@
     <ClCompile Include="src\modules\fluid\EmitterEditor.cpp" />
     <ClCompile Include="src\modules\fluid\FluidNodes.cpp" />
     <ClCompile Include="src\modules\fluid\FluidSim.cpp" />
+    <ClCompile Include="src\modules\path\PenPath.cpp" />
     <ClCompile Include="src\modules\sphere\SphereRender.cpp" />
     <ClCompile Include="$(GV_OF)addons\ofxImGui\src\BaseEngine.cpp" />
     <ClCompile Include="$(GV_OF)addons\ofxImGui\src\DefaultTheme.cpp" />
@@ -158,6 +159,7 @@
     <ClInclude Include="src\modules\fluid\EmitterEditor.h" />
     <ClInclude Include="src\modules\fluid\FluidNodes.h" />
     <ClInclude Include="src\modules\fluid\FluidSim.h" />
+    <ClInclude Include="src\modules\path\PenPath.h" />
     <ClInclude Include="src\modules\sphere\SphereRender.h" />
   </ItemGroup>
   <ItemGroup>

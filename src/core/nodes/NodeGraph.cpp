@@ -162,6 +162,7 @@ ofJson graphToJson(const NodeGraph& g) {
 		if (n.muted) j["muted"] = true;
 		if (n.collapsed) j["collapsed"] = true;
 		if (n.bound) j["bound"] = n.bound;
+		if (!n.data.empty()) j["data"] = n.data;
 		nodes.push_back(j);
 	}
 	ofJson links = ofJson::array();
@@ -205,6 +206,11 @@ NodeGraph graphFromJson(const ofJson& j) {
 			n.muted = jn.value("muted", false);
 			n.collapsed = jn.value("collapsed", false);
 			n.bound = jn.value("bound", 0u);
+			if (jn.contains("data") && jn["data"].is_array()) {
+				for (const auto& x : jn["data"]) {
+					if (x.is_number()) n.data.push_back(x.get<float>());
+				}
+			}
 			g.nodes.push_back(n);
 		}
 	}
@@ -263,8 +269,8 @@ const NodeType* NodeRegistry::find(const std::string& key) const {
 }
 
 const std::vector<std::string>& nodeCategories() {
-	static const std::vector<std::string> c = { "Entrada", "Control", "Conversor", "Color", "Generador", "Composición",
-		"Opciones de salida" };
+	static const std::vector<std::string> c = { "Entrada", "Control", "Animación", "Conversor", "Color", "Generador",
+		"Efectos", "Composición", "Opciones de salida" };
 	return c;
 }
 
