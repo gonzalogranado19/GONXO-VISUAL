@@ -351,7 +351,19 @@ void EmitterEditor::drawEmitter(ImDrawList* dl, const Emitter& e, bool isSelecte
 	// Flecha: ángulo = dirección, longitud = empuje. Las líneas finas marcan la apertura del chorro.
 	const glm::vec2 tip = g.tip;
 	const float len = glm::length(tip - c);
-	if (e.spread > 0.5f) {
+	if (e.burstRays > 0) {
+		// Explosión: un rayo fino por cada chorro que sale a la vez (sin la irregularidad, que cambia en cada disparo).
+		const int n = std::min(e.burstRays, kMaxBurstRays);
+		const float spread = std::clamp(e.spread, 0.0f, 360.0f);
+		const bool full = spread >= 359.5f;
+		for (int k = 0; k < n; ++k) {
+			float a = e.angle;
+			if (full) a += 360.0f * float(k) / float(n);
+			else if (n > 1) a += -0.5f * spread + spread * float(k) / float(n - 1);
+			const glm::vec2 d = dirAt(g.flat, a);
+			dl->AddLine(iv(c + d * base), iv(c + d * std::max(len * 0.6f, base + 8.0f)), faint, 1.0f);
+		}
+	} else if (e.spread > 0.5f) {
 		for (float s : { -0.5f, 0.5f }) {
 			const glm::vec2 d = dirAt(g.flat, e.angle + s * std::min(e.spread, 360.0f));
 			dl->AddLine(iv(c + d * base), iv(c + d * std::max(len * 0.8f, base + 6.0f)), faint, 1.0f);
@@ -1047,6 +1059,9 @@ bool EmitterEditor::emitterProperties(Emitter& e, float aspect) {
 		help(mode == Emitter::Stream
 			? "Cuánto se mueve la boca del chorro de lado a lado, como una manguera que se agita. 0° = recto."
 			: "Ancho del chorro. 0° = todas en la misma dirección; 360° = en cualquier dirección.");
+		if (now.burstRays > 0) {
+			ImGui::TextDisabled("Explosión: %d rayos a la vez (nodo Explosión).", now.burstRays);
+		}
 		changed |= slider("push", now.push, label("push"), &e.push, 0.0f, kPushReference, "%.0f", ImGuiSliderFlags_None);
 		help(mode == Emitter::Single ? "Fuerza del disparo: lo rápido y lejos que sale. Es la longitud de la flecha en el visor."
 			: drops ? "Fuerza con la que salen las gotas. Es la longitud de la flecha en el visor."

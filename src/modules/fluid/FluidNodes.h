@@ -18,6 +18,8 @@ class EmitterEditor;
 //   Fluido  (uno por Fluido de la composición): su simulación. Entrada «Emisores» y una por parámetro. Salida «Imagen».
 //   Emisor  (uno por emisor del visor): sus parámetros. Salida «Emisor», que se conecta a Fluido › Emisores.
 //   Mezclar imágenes: junta dos imágenes (Fondo y Encima) con un modo de fusión, como el nodo Mix de Blender.
+//   Explosión (sección «Efectos»): conectada a la Apertura de un Emisor, cada disparo sale en muchos rayos a la vez.
+//   Colisión  (sección «Efectos»): el líquido de los Emisores o Fluidos conectados choca en vez de atravesarse.
 //   Salida  o  Salida equirectangular (una de las dos, sección «Opciones de salida»): lo que se ve en el visor y lo
 //   que se exporta, con el Fondo de la composición. La equirectangular pone la imagen en una esfera (core/Sphere.h).
 // Los valores sin cable son los de la composición (los mismos que el panel Propiedades), no del nodo.
@@ -76,6 +78,7 @@ struct FluidLive {
 	FluidParams params;               // con la animación y lo que mueven los nodos
 	std::vector<Emitter> emitters;    // los que sueltan líquido en él ahora (visibles, conectados, con Solo)
 	std::set<std::string> driven;     // parámetros que mueve un cable
+	FluidCollision collision;         // lo que choca de este Fluido (nodos Colisión)
 };
 
 // Resultado de evaluar una composición (animación + nodos) en un instante.

@@ -263,8 +263,8 @@ const NodeType* NodeRegistry::find(const std::string& key) const {
 }
 
 const std::vector<std::string>& nodeCategories() {
-	static const std::vector<std::string> c = { "Entrada", "Control", "Conversor", "Color", "Generador", "Composición",
-		"Opciones de salida" };
+	static const std::vector<std::string> c = { "Entrada", "Control", "Conversor", "Color", "Generador", "Efectos",
+		"Composición", "Opciones de salida" };
 	return c;
 }
 

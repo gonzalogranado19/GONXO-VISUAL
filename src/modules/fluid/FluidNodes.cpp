@@ -80,6 +80,15 @@ const SphereParamDef* findSphereParam(const std::string& key) {
 }
 
 const char* const kOutputCategory = "Opciones de salida";
+const char* const kEffectsCategory = "Efectos";
+
+// Entrada de cables sin valor propio (emisores, imágenes), que admite varios.
+SocketDef multiSocket(const char* key, const char* label, SocketKind kind, const char* help) {
+	SocketDef s = outputSocket(key, label, kind);
+	s.multi = true;
+	s.help = help;
+	return s;
+}
 
 // Centro del emisor (Punto: su posición; Línea: el centro del segmento).
 glm::vec2 emitterCenter(const Emitter& e) {
@@ -512,6 +521,53 @@ std::vector<NodeType> fluidNodeTypes() {
 	}
 	{
 		NodeType t;
+		t.key = "explosion";
+		t.label = "Explosión";
+		t.category = kEffectsCategory;
+		t.help = "Conecta su salida a la Apertura de un Emisor (sección Chorro): cada disparo, gota o chorro de ese emisor "
+			"sale en muchos rayos a la vez, en todas las direcciones (o en abanico, con menos Apertura). Con Disparo único "
+			"es una sola explosión en su Momento; con Disparos, una cada Separación. El Empuje, el Grosor, la Duración y el "
+			"color son los del emisor: con color Al azar cada rayo es de un color y con Rueda los rayos dan la vuelta a la "
+			"rueda de color. La Cometa no explota.";
+		t.width = 180.0f;
+		SocketDef rays = numberSocket("rays", "Rayos", 12.0f, 3.0f, float(kMaxBurstRays), "%.0f", "Cuántos chorros salen a la vez.");
+		SocketDef spread = numberSocket("spread", "Apertura", 360.0f, 0.0f, 360.0f, "%.0f°",
+			"360° = en todas las direcciones. Menos = un abanico centrado en la Dirección del emisor.");
+		SocketDef shock = numberSocket("shock", "Onda expansiva", 1.0f, 0.0f, 3.0f, "%.2f",
+			"Empujón hacia fuera en el momento de la explosión, que aparta el líquido que haya alrededor. 0 = sin onda.");
+		SocketDef irregularity = numberSocket("irregularity", "Irregularidad", 0.3f, 0.0f, 1.0f, "%.2f",
+			"0 = rayos iguales y repartidos por igual. 1 = cada rayo con su dirección, su fuerza y su largo, al azar.");
+		t.inputs = { rays, spread, shock, irregularity };
+		t.outputs = { outputSocket("explosion", "Explosión", SocketKind::Float) };
+		// Lo que sale por el cable es la Apertura de la explosión: la que recibe el emisor.
+		t.eval = [](const EvalContext&, const Node&, const std::vector<NodeValue>& in, std::vector<NodeValue>& out) {
+			out[0] = NodeValue(in[1].x);
+		};
+		types.push_back(t);
+	}
+	{
+		NodeType t;
+		t.key = "collision";
+		t.label = "Colisión";
+		t.category = kEffectsCategory;
+		t.help = "El líquido de lo que conectes aquí choca en vez de atravesarse: se frena, se aparta y se abre de lado. "
+			"Conecta la salida de dos o más Emisores a «Emisores» (el líquido de cada uno choca con el de los otros) o la "
+			"Imagen de dos o más Fluidos a «Fluidos» (todo su líquido choca). Los emisores siguen conectados también a su "
+			"Fluido. Hasta 4 nodos Colisión por composición y 4 emisores que chocan por Fluido.";
+		t.width = 170.0f;
+		t.inputs = {
+			multiSocket("emitters", "Emisores", SocketKind::Emitter,
+				"Emisores cuyo líquido choca con el de los demás que conectes aquí. Admite varios cables."),
+			multiSocket("fluids", "Fluidos", SocketKind::Image,
+				"Conecta la Imagen de un Fluido: todo su líquido choca con lo demás de este nodo. Admite varios cables."),
+			numberSocket("strength", "Fuerza", 1.0f, 0.0f, 3.0f, "%.2f",
+				"0 = se atraviesan, como sin el nodo. 1 = chocan: se frenan y se abren de lado. Más = además se apartan "
+				"con más fuerza, como si rebotaran."),
+		};
+		types.push_back(t);
+	}
+	{
+		NodeType t;
 		t.key = "output";
 		t.label = "Salida";
 		t.category = kOutputCategory;
@@ -592,7 +648,9 @@ CompDrive evaluateComp(const Composition& c, const NodeRegistry& reg, const Eval
 	NodeEval ev(g, reg, ctx);
 
 	// Emisores: lo que mueven los cables.
+	const NodeType* explosionType = reg.find("explosion");
 	for (auto& e : d.emitters) {
+		e.burstRays = 0;
 		const Node* en = g.findBound("emitter", e.seed);
 		if (!en) continue;
 		for (const auto& p : emitterParamDefs()) {
@@ -600,6 +658,18 @@ CompDrive evaluateComp(const Composition& c, const NodeRegistry& reg, const Eval
 			writeEmitter(e, p, ev.input(*en, p.socket));
 			d.emitterDriven[e.seed].insert(p.socket.key);
 		}
+		// Explosión: un nodo Explosión conectado (directamente) a la Apertura.
+		const Link* l = ev.activeLink(*en, "spread");
+		const Node* xn = l ? g.find(l->fromNode) : nullptr;
+		if (!explosionType || !xn || xn->type != "explosion" || e.mode == Emitter::Comet) continue;
+		const auto in = [&](const char* key, float def) {
+			const int i = explosionType->inputIndex(key);
+			return i < 0 ? def : ev.input(*xn, explosionType->inputs[i]).x;
+		};
+		const float rays = in("rays", 12.0f);
+		e.burstRays = std::clamp(std::isfinite(rays) ? int(std::lround(rays)) : 12, 1, kMaxBurstRays);
+		e.burstShock = std::clamp(in("shock", 1.0f), 0.0f, 3.0f);
+		e.burstIrregularity = std::clamp(in("irregularity", 0.3f), 0.0f, 1.0f);
 	}
 
 	// Fluidos: sus parámetros con cable y los emisores que tienen conectados.
@@ -628,6 +698,47 @@ CompDrive evaluateComp(const Composition& c, const NodeRegistry& reg, const Eval
 		const auto it = d.emitterFluids.find(e.seed);
 		if (it == d.emitterFluids.end()) continue;
 		for (uint32_t id : it->second) d.fluids[id].emitters.push_back(e);
+	}
+
+	// Colisión: cada nodo es un grupo (hasta 4). Sus emisores ocupan un canal en cada Fluido al que van (hasta 4 por
+	// Fluido; un emisor en dos nodos va solo con el primero) y sus Fluidos chocan enteros.
+	if (const NodeType* colType = reg.find("collision")) {
+		const int si = colType->inputIndex("strength");
+		std::map<uint32_t, int> nextChannel; // por Fluido
+		std::set<uint32_t> placed;           // emisores que ya chocan
+		int group = 0;
+		for (const auto& n : g.nodes) {
+			if (group >= kMaxCollisionGroups) break;
+			if (n.type != "collision" || n.muted) continue;
+			const float strength = si < 0 ? 1.0f : std::clamp(ev.input(n, colType->inputs[si]).x, 0.0f, 3.0f);
+			bool used = false;
+			for (const Link* l : g.linksInto(n.id, "emitters")) {
+				const Node* en = g.find(l->fromNode);
+				if (!en || en->type != "emitter" || en->muted || !placed.insert(en->bound).second) continue;
+				const auto it = d.emitterFluids.find(en->bound);
+				if (it == d.emitterFluids.end()) continue;
+				for (uint32_t fid : it->second) {
+					int& next = nextChannel[fid];
+					if (next >= 4) continue;
+					FluidCollision& fc = d.fluids[fid].collision;
+					fc.channel[en->bound] = next;
+					fc.channelGroup[next] = group;
+					fc.strength[group] = strength;
+					++next;
+					used = true;
+				}
+			}
+			for (const Link* l : g.linksInto(n.id, "fluids")) {
+				const Node* fn = g.find(l->fromNode);
+				if (!fn || fn->type != "fluid" || fn->muted || !c.fluid(fn->bound)) continue;
+				FluidCollision& fc = d.fluids[fn->bound].collision;
+				if (fc.wholeGroup >= 0) continue;
+				fc.wholeGroup = group;
+				fc.strength[group] = strength;
+				used = true;
+			}
+			if (used) ++group;
+		}
 	}
 
 	// Salida: el Fondo, la esfera (Salida equirectangular) y el árbol de imágenes.

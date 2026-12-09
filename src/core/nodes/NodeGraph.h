@@ -107,7 +107,7 @@ using NodeEvalFn = std::function<void(const EvalContext& ctx, const Node& node,
 struct NodeType {
 	std::string key;          // se guarda en el proyecto: no cambiarlo
 	std::string label;
-	std::string category;     // Entrada, Control, Conversor, Color, Generador, Composición, Opciones de salida
+	std::string category;     // Entrada, Control, Conversor, Color, Generador, Efectos, Composición, Opciones de salida
 	std::string help;
 	std::vector<SocketDef> inputs, outputs;
 	std::vector<OptionDef> options;
