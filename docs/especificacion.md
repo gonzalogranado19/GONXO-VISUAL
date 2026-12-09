@@ -127,12 +127,28 @@ nombre, borrar). Cada composición tiene su escena de nodos, keyframes, fondo, d
 todo el proyecto. La Composición general está hecha de capas: se crean arrastrando una composición a su línea de
 tiempo o al visor, y se mueven, recortan, ocultan, ponen en solo y ordenan; tienen Opacidad (con keyframes) y
 Fusión. Cada capa reproduce su composición desde el fotograma 0 en su «Empieza en», así que la misma composición
-puesta dos veces puede ir desfasada. Faltan editor de gráficas, expresiones, marcadores, keyframes en los nodos de control, transformar
-capas (posición, escala) y precomposiciones dentro de composiciones.
+puesta dos veces puede ir desfasada. Faltan expresiones, marcadores, transformar capas (posición, escala) y
+precomposiciones dentro de composiciones (el editor de gráficas y los keyframes en los nodos ya están, ver abajo).
 
 **Trayectoria en el visor** (con la Cometa): el emisor seleccionado que se mueve enseña su recorrido como el
 trazado de movimiento de After Effects, un punto por fotograma del área de trabajo (más separados = más rápido) y
 un cuadrado en cada keyframe de posición. Se oculta con los Overlays.
+
+**Editor de gráficas y Recorrido pluma (formato 10):** cada tramo entre dos keyframes es una curva Bézier cúbica,
+como en After Effects: cada keyframe tiene un asa de salida y otra de entrada con su influencia (qué parte del
+tramo ocupa, de 0,01 a 1) y su velocidad (unidades por fotograma). Sin tocar, las asas son las de siempre
+(influencia 1/3; Lineal = la pendiente del tramo, Suavizado = plana), así que los proyectos anteriores se ven
+igual; las cambiadas a mano se guardan en `in` / `out`. El Editor de gráficas (clic derecho › Editor de gráficas,
+Mayús+F3 o el botón «Gráficas») cambia las filas de la línea de tiempo por las curvas de lo seleccionado (los
+colores, un canal por curva) con el valor en vertical (se ajusta solo, quieto mientras se arrastra); los
+keyframes seleccionados enseñan sus asas: arrastrarlas cambia influencia y velocidad, y la otra asa sigue en línea
+si lo estaba (Alt las separa). F9, Lineal y los demás suavizados vuelven a las asas automáticas.
+El nodo **Recorrido pluma** (categoría Animación, `src/modules/path/`) guarda un trazo Bézier en el propio nodo
+(`Node::data`: puntos con sus asas, esquina o suave, y cerrado) dibujado en el visor con la herramienta Pluma
+mientras el nodo está seleccionado; su Progreso (0 a 100 %, con keyframes del principio al final del área de
+trabajo al crearlo) da la Posición X / Y y la Dirección del punto que lo recorre, por la longitud del trazo
+(velocidad constante) o por tramos. Conectado a la posición de un emisor, su trayectoria se ve en el visor; la
+Dirección conectada a la del emisor lo orienta hacia donde va.
 
 ## Render y exportación
 

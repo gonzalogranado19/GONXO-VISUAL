@@ -119,4 +119,12 @@ activo (`EmitterEditor::pickCount`, `ofApp::syncEmitterPick`). Keyframes en las 
 "node.<id>.<clave>" (`nodePath`, `inputAnimPath`, `CompAnimHost::nodeInput`, `compNodeRegistry()`), I / Alt+I en el
 nodo (`NodeHost::animState` / `keyframe`). El Oscilador y el Aleatorio integran su entrada animada en el tiempo
 (`EvalContext::integrate`, `setupIntegrals`).
+Recorrido pluma y Editor de gráficas (rama `feature/recorrido-pluma`, sale de `feature/propiedades-nodo`, formato 10):
+categoría de nodos «Animación» (`animationNodeTypes`, `src/modules/path/PenPath.*`). El nodo "penPath" guarda su trazo
+en `Node::data` (`readPenPath` / `writePenPath`) y `PenPathEditor` lo edita en el visor mientras es el nodo activo
+(`ofApp::activePenNode`; `update` va antes que `emitters.viewer`, que no recibe el ratón, y `draw` después). Se añade
+con la entrada del host (`CompNodeHost::addEntries`) para que salga con keyframes de Progreso 0 % / 100 %.
+Keyframes con asas Bézier (`Keyframe::customIn/Out`, `influenceIn/Out`, `slopeIn/Out`; `outHandle` / `inHandle`
+dan las automáticas si no están puestas); el Editor de gráficas es un modo de `TimelineEditor` (`graph`,
+`toggleGraph`, `dragHandle`, `shiftValues`; Mayús+F3).
 **Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, transformar capas, ambilight o audio).

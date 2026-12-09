@@ -70,6 +70,14 @@ Línea de tiempo (panel de abajo, con el ratón encima):
 | B / N | Inicio / fin del área de trabajo en el fotograma actual |
 | Rueda / Ctrl+rueda / Mayús+rueda | Zoom / desplazar en el tiempo / subir y bajar |
 | Botón central / Inicio | Mover la vista / encuadrar todo |
+| Mayús+F3 (o clic derecho › Editor de gráficas, o el botón «Gráficas») | Editor de gráficas / volver a los keyframes |
+
+Editor de gráficas, como el de After Effects y Blender: la curva de cada parámetro animado (el valor en vertical).
+Selecciona keyframes con clic o un rectángulo y salen sus **asas**: el largo del asa dice cuánto dura la
+aceleración o el frenado y su inclinación, la velocidad (asa plana = parado). Las dos asas de un keyframe se
+mueven juntas (curva suave); con Alt, solo la que arrastras. Arrastrar un keyframe lo mueve en el tiempo y en el
+valor (Mayús: solo en una dirección). A la izquierda, clic en un parámetro para ver solo su curva (Mayús: añadir o
+quitar; «Resumen»: todas). F9 o Lineal en el clic derecho devuelven la curva a como era.
 
 Visor: rueda para acercar o alejar hacia el ratón, botón central para mover la imagen, Inicio para ajustar
 (o la lista de zoom de la cabecera: Ajustar, 25 %… 400 %).
@@ -114,6 +122,16 @@ Efectos (Mayús+A › **Efectos**):
   0 = se atraviesan; 1 = chocan; más = se apartan con más fuerza.
 - Los dos tienen una salida verde **Imagen**: llévala a la Salida (o a Mezclar imágenes) y deja pasar la imagen de
   sus Fluidos, para que la cadena acabe en la Salida como en Blender.
+
+Animación (Mayús+A › **Animación**):
+- **Recorrido pluma**: un trazo que dibujas en el visor, como con la Pluma de After Effects, y un punto que lo
+  recorre. Con el nodo seleccionado: clic en el visor pone un punto (arrastrando, curva), clic en la curva añade
+  un punto en medio, arrastra puntos y asas (Alt: asas por separado), Alt+clic cambia un punto entre esquina y
+  suave, clic en el primero cierra el trazo, X borra el punto y Esc termina. Conecta sus salidas **Posición X** y
+  **Posición Y** a las de un Emisor (sección Lugar; y Dirección a su Dirección para que apunte hacia donde va). El
+  **Progreso** (0 a 100 %) sale con dos keyframes, al principio y al final del área de trabajo: muévelos o cambia
+  su curva en el Editor de gráficas para que acelere o frene. «Velocidad constante» lo recorre siempre igual de
+  rápido aunque los puntos estén a distinta distancia.
 
 Tipos de emisor (en Propiedades › Tipo, o en su nodo; cambiarlo conserva posición, color, keyframes y cables):
 **Gotas** sueltas sin parar; **Chorro continuo**, que sale seguido desde «Empieza a los» durante «Duración»
