@@ -624,6 +624,16 @@ std::vector<NodeType> fluidNodeTypes() {
 	return types;
 }
 
+const NodeRegistry& compNodeRegistry() {
+	static const NodeRegistry reg = [] {
+		NodeRegistry r;
+		r.add(coreNodeTypes());
+		r.add(fluidNodeTypes());
+		return r;
+	}();
+	return reg;
+}
+
 //--------------------------------------------------------------
 const FluidLive* CompDrive::fluid(uint32_t id) const {
 	const auto it = fluids.find(id);
@@ -875,7 +885,44 @@ CompDrive compDriveAt(const Composition& comp, const NodeRegistry& reg, double f
 	EvalContext ctx;
 	ctx.time = float(frame / std::max(c.timeline.fps, 1));
 	ctx.seed = c.seed;
+	setupIntegrals(ctx, c);
 	return evaluateComp(c, reg, ctx);
+}
+
+void setupIntegrals(EvalContext& ctx, const Composition& c) {
+	const Composition* comp = &c;
+	ctx.integrate = [comp](const Node& n, const std::string& key, double (*f)(double), double seconds, double& out) {
+		const Track* tr = comp->animation.track(nodePath(n.id, key));
+		if (!tr || tr->keys.empty()) return false;
+		// Con un cable activo manda el cable, no los keyframes.
+		const auto in = comp->graph.linksInto(n.id, key);
+		if (!in.empty()) {
+			const Node* from = comp->graph.find(in.back()->fromNode);
+			if (from && !from->muted) return false;
+		}
+		// Suma por tramos entre keyframes (en cada tramo la curva es suave), con el valor en el centro de trocitos
+		// iguales: así un keyframe «mantener» no se cuela en el tramo de antes.
+		const double fps = double(std::max(comp->timeline.fps, 1));
+		const double end = seconds * fps;
+		const double lo = std::min(0.0, end), hi = std::max(0.0, end);
+		std::vector<double> cuts { lo };
+		for (const auto& k : tr->keys) {
+			if (k.frame > lo && k.frame < hi) cuts.push_back(double(k.frame));
+		}
+		cuts.push_back(hi);
+		const int steps = 24;
+		double sum = 0.0;
+		for (size_t i = 0; i + 1 < cuts.size(); ++i) {
+			const double h = (cuts[i + 1] - cuts[i]) / steps;
+			if (h <= 0.0) continue;
+			for (int j = 0; j < steps; ++j) {
+				const double v = tr->evaluate(cuts[i] + (j + 0.5) * h).x;
+				sum += (f ? f(v) : v) * h;
+			}
+		}
+		out = (end < 0.0 ? -sum : sum) / fps;
+		return std::isfinite(out);
+	};
 }
 
 //--------------------------------------------------------------
@@ -1188,6 +1235,21 @@ std::string spherePath(const std::string& key) {
 	return "sphere." + key;
 }
 
+std::string nodePath(int node, const std::string& key) {
+	return "node." + std::to_string(node) + "." + key;
+}
+
+std::string inputAnimPath(const Node& n, const SocketDef& s) {
+	if (s.kind != SocketKind::Float && s.kind != SocketKind::Color) return ""; // imágenes y emisores: solo cables
+	if (n.type == "fluid") return findFluidParam(s.key) ? fluidPath(n.bound, s.key) : "";
+	if (n.type == "emitter") return findEmitterParam(s.key) ? emitterPath(n.bound, s.key) : "";
+	if (isOutputType(n.type)) {
+		if (s.key == "background") return outputPath("background");
+		return n.type == "outputEquirect" && findSphereParam(s.key) ? spherePath(s.key) : "";
+	}
+	return nodePath(n.id, s.key);
+}
+
 namespace {
 
 // Ajuste de la esfera de una ruta "sphere.<clave>" (nullptr si no lo es).
@@ -1219,8 +1281,29 @@ FluidParams* CompAnimHost::fluid(const std::string& path, std::string& key) cons
 	return findFluidParam(key) ? c.fluid(id) : nullptr;
 }
 
+bool CompAnimHost::nodeInput(const std::string& path, Node*& n, const NodeType*& t, const SocketDef*& s) const {
+	uint32_t id = 0;
+	std::string key;
+	if (!pathId(path, "node.", id, key)) return false;
+	n = c.graph.find(int(id));
+	if (!n || n->type == "fluid" || n->type == "emitter" || isOutputType(n->type)) return false; // tienen sus rutas
+	t = compNodeRegistry().find(n->type);
+	const int i = t ? t->inputIndex(key) : -1;
+	if (i < 0) return false;
+	s = &t->inputs[i];
+	return s->kind == SocketKind::Float || s->kind == SocketKind::Color;
+}
+
 bool CompAnimHost::read(const std::string& path, NodeValue& out) const {
 	std::string key;
+	Node* n = nullptr;
+	const NodeType* t = nullptr;
+	const SocketDef* s = nullptr;
+	if (nodeInput(path, n, t, s)) {
+		const auto it = n->values.find(s->key);
+		out = it != n->values.end() ? it->second : s->def;
+		return true;
+	}
 	if (FluidParams* f = fluid(path, key)) {
 		out = NodeValue(*findFluidParam(key)->number(*f));
 		return true;
@@ -1242,6 +1325,19 @@ bool CompAnimHost::read(const std::string& path, NodeValue& out) const {
 
 bool CompAnimHost::write(const std::string& path, const NodeValue& v) {
 	std::string key;
+	Node* n = nullptr;
+	const NodeType* t = nullptr;
+	const SocketDef* s = nullptr;
+	if (nodeInput(path, n, t, s)) {
+		if (s->kind == SocketKind::Color) {
+			n->values[s->key] = v;
+		} else {
+			float x = std::isfinite(v.x) ? v.x : s->def.x;
+			if (!s->free) x = std::clamp(x, s->min, s->max);
+			n->values[s->key] = NodeValue(x);
+		}
+		return true;
+	}
 	if (FluidParams* f = fluid(path, key)) {
 		const FluidParamDef* p = findFluidParam(key);
 		*p->number(*f) = limit(p->socket, v.x);
@@ -1264,6 +1360,19 @@ bool CompAnimHost::write(const std::string& path, const NodeValue& v) {
 
 std::string CompAnimHost::group(const std::string& path) const {
 	std::string key;
+	Node* n = nullptr;
+	const NodeType* t = nullptr;
+	const SocketDef* s = nullptr;
+	if (nodeInput(path, n, t, s)) {
+		// «Oscilador»; con varios del mismo tipo, «Oscilador 2» (por orden en la composición).
+		int count = 0, index = 0;
+		for (const auto& other : c.graph.nodes) {
+			if (other.type != n->type) continue;
+			++count;
+			if (other.id == n->id) index = count;
+		}
+		return count > 1 ? t->label + " " + std::to_string(index) : t->label;
+	}
 	if (const FluidParams* f = fluid(path, key)) return f->name;
 	if (path == outputPath("background")) return "Salida";
 	if (sphereParamOf(path)) return "Salida equirectangular";
@@ -1273,6 +1382,10 @@ std::string CompAnimHost::group(const std::string& path) const {
 
 std::string CompAnimHost::label(const std::string& path) const {
 	std::string key;
+	Node* n = nullptr;
+	const NodeType* t = nullptr;
+	const SocketDef* s = nullptr;
+	if (nodeInput(path, n, t, s)) return s->section.empty() ? s->label : s->section + " / " + s->label;
 	if (fluid(path, key)) {
 		const FluidParamDef* p = findFluidParam(key);
 		return p->socket.section + " / " + p->socket.label;
@@ -1288,6 +1401,13 @@ std::string CompAnimHost::label(const std::string& path) const {
 
 int CompAnimHost::order(const std::string& path) const {
 	std::string key;
+	Node* n = nullptr;
+	const NodeType* t = nullptr;
+	const SocketDef* s = nullptr;
+	if (nodeInput(path, n, t, s)) {
+		// Después de los Fluidos, la Salida y los emisores, en el orden de los nodos.
+		return 1000000 + 100 * int(n - c.graph.nodes.data()) + int(s - t->inputs.data());
+	}
 	if (const FluidParams* f = fluid(path, key)) {
 		return 100 * int(f - c.fluids.data()) + int(findFluidParam(key) - fluidParamDefs().data());
 	}
@@ -1301,6 +1421,10 @@ int CompAnimHost::order(const std::string& path) const {
 
 bool CompAnimHost::isColor(const std::string& path) const {
 	std::string key;
+	Node* n = nullptr;
+	const NodeType* t = nullptr;
+	const SocketDef* s = nullptr;
+	if (nodeInput(path, n, t, s)) return s->kind == SocketKind::Color;
 	if (fluid(path, key)) return false;
 	if (path == outputPath("background")) return true;
 	const Emitter* e = emitter(path, key);
@@ -1310,6 +1434,10 @@ bool CompAnimHost::isColor(const std::string& path) const {
 
 std::string CompAnimHost::format(const std::string& path) const {
 	std::string key;
+	Node* n = nullptr;
+	const NodeType* t = nullptr;
+	const SocketDef* s = nullptr;
+	if (nodeInput(path, n, t, s)) return s->format;
 	if (fluid(path, key)) return findFluidParam(key)->socket.format;
 	if (const SphereParamDef* sp = sphereParamOf(path)) return sp->socket.format;
 	const Emitter* e = emitter(path, key);
@@ -1479,9 +1607,52 @@ bool CompNodeHost::canDuplicate(const Node& n) const {
 	return !isOutputType(n.type);
 }
 
+namespace {
+
+// Lo que viaja con un nodo al copiarlo: los ajustes de su emisor o su Fluido y sus keyframes. Las rutas se guardan
+// sin el principio ("emitter.<semilla>.", "fluid.<id>." o "node.<id>."), que puede cambiar al pegar.
+struct EmitterClip {
+	Emitter emitter;
+	std::vector<Track> tracks;
+};
+struct FluidClip {
+	FluidParams fluid;
+	std::vector<Track> tracks;
+};
+struct NodeClip {
+	std::vector<Track> tracks;
+};
+
+std::vector<Track> tracksUnder(const Animation& a, const std::string& prefix) {
+	std::vector<Track> out;
+	for (const auto& t : a.tracks) {
+		if (t.path.compare(0, prefix.size(), prefix) != 0) continue;
+		Track copy = t;
+		copy.path = t.path.substr(prefix.size());
+		out.push_back(copy);
+	}
+	return out;
+}
+
+void addTracksUnder(Animation& a, const std::string& prefix, const std::vector<Track>& tracks) {
+	for (const auto& t : tracks) {
+		Track copy = t;
+		copy.path = prefix + t.path;
+		a.removeTrack(copy.path);
+		a.tracks.push_back(copy);
+	}
+}
+
+}
+
 void CompNodeHost::onDuplicated(NodeGraph& g, int sourceId, int copyId) {
 	Node* copy = g.find(copyId);
 	if (!copy) return;
+	if (copy->type != "emitter" && copy->type != "fluid") {
+		// Otro nodo (Oscilador, Valor...): la copia se lleva sus keyframes.
+		addTracksUnder(c.animation, nodePath(copyId, ""), tracksUnder(c.animation, nodePath(sourceId, "")));
+		return;
+	}
 	if (copy->type == "emitter") {
 		// Duplicar un nodo Emisor duplica el emisor (como Mayús+D en el visor), conectado a los mismos Fluidos.
 		const uint32_t source = copy->bound;
@@ -1508,45 +1679,11 @@ void CompNodeHost::onDuplicated(NodeGraph& g, int sourceId, int copyId) {
 	(void)sourceId;
 }
 
-namespace {
-
-// Lo que viaja con un nodo Emisor o Fluido al copiarlo: sus ajustes y sus keyframes. Las rutas se guardan sin el
-// principio ("emitter.<semilla>." o "fluid.<id>."), que puede cambiar al pegar.
-struct EmitterClip {
-	Emitter emitter;
-	std::vector<Track> tracks;
-};
-struct FluidClip {
-	FluidParams fluid;
-	std::vector<Track> tracks;
-};
-
-std::vector<Track> tracksUnder(const Animation& a, const std::string& prefix) {
-	std::vector<Track> out;
-	for (const auto& t : a.tracks) {
-		if (t.path.compare(0, prefix.size(), prefix) != 0) continue;
-		Track copy = t;
-		copy.path = t.path.substr(prefix.size());
-		out.push_back(copy);
-	}
-	return out;
-}
-
-void addTracksUnder(Animation& a, const std::string& prefix, const std::vector<Track>& tracks) {
-	for (const auto& t : tracks) {
-		Track copy = t;
-		copy.path = prefix + t.path;
-		a.removeTrack(copy.path);
-		a.tracks.push_back(copy);
-	}
-}
-
-}
-
 std::any CompNodeHost::copyExtra(const Node& n) const {
 	if (const Emitter* e = emitterOf(n)) return EmitterClip { *e, tracksUnder(c.animation, emitterPath(e->seed, "")) };
 	if (const FluidParams* f = fluidOf(n)) return FluidClip { *f, tracksUnder(c.animation, fluidPath(f->id, "")) };
-	return {};
+	if (isOutputType(n.type)) return {};
+	return NodeClip { tracksUnder(c.animation, nodePath(n.id, "")) };
 }
 
 void CompNodeHost::onPasted(NodeGraph& g, const std::vector<int>& ids, const std::vector<std::any>& extras) {
@@ -1583,8 +1720,11 @@ void CompNodeHost::onPasted(NodeGraph& g, const std::vector<int>& ids, const std
 			activeFluid = f.id;
 			fluidNames.push_back(f.name);
 			imageNodes.push_back(n->id);
-		} else if (n->type == "mixImage") {
-			imageNodes.push_back(n->id);
+		} else {
+			if (const NodeClip* clip = extra ? std::any_cast<NodeClip>(extra) : nullptr) {
+				addTracksUnder(c.animation, nodePath(n->id, ""), clip->tracks);
+			}
+			if (n->type == "mixImage") imageNodes.push_back(n->id);
 		}
 	}
 	for (int id : failed) g.remove(id);
@@ -1614,6 +1754,34 @@ void CompNodeHost::onPasted(NodeGraph& g, const std::vector<int>& ids, const std
 void CompNodeHost::onSelect(const Node& n) {
 	if (n.type == "emitter") editor.select(c.emitters, n.bound); // también se selecciona en el visor y en Propiedades
 	if (n.type == "fluid" && c.fluid(n.bound)) activeFluid = n.bound; // Propiedades enseña ese Fluido
+}
+
+int CompNodeHost::animState(const Node& n, const SocketDef& s) const {
+	const std::string path = inputAnimPath(n, s);
+	if (path.empty()) return -1;
+	if (c.animation.hasKey(path, frame)) return 2;
+	return c.animation.animated(path) ? 1 : 0;
+}
+
+bool CompNodeHost::keyframe(Node& n, const SocketDef& s, bool add) {
+	const std::string path = inputAnimPath(n, s);
+	if (path.empty()) return false;
+	CompAnimHost host(c);
+	const std::string what = host.group(path) + " / " + host.label(path);
+	const std::string at = " fotograma " + std::to_string(frame) + ": " + what;
+	if (add) {
+		NodeValue v;
+		if (!host.read(path, v)) return false;
+		c.animation.setKey(path, frame, v);
+		message = "Keyframe en el" + at;
+		return true;
+	}
+	if (!c.animation.removeKey(path, frame)) {
+		message = "No hay keyframe en el" + at;
+		return false;
+	}
+	message = "Keyframe quitado del" + at;
+	return true;
 }
 
 int CompNodeHost::addEmitter(NodeGraph& g, glm::vec2 pos, int mode, int shape) {

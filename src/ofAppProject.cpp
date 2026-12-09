@@ -82,6 +82,8 @@ void ofApp::afterProjectChange(const std::string& path) {
 	selectedLayer = projectSelected = renamingComp = 0;
 	emitters.reset(project.comps.front().emitters);
 	nodeEditor.reset(true);
+	seenPicks = emitters.pickCount();
+	pendingPick = 0;
 	timelineEditor.reset();
 	projectPath = path;
 	dirty = false;

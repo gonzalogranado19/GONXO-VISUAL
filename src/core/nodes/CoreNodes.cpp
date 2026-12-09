@@ -177,7 +177,12 @@ std::vector<NodeType> coreNodeTypes() {
 		};
 		t.outputs = { outputSocket("value", "Valor", SocketKind::Float) };
 		t.eval = [](const EvalContext& ctx, const Node& n, const std::vector<NodeValue>& in, std::vector<NodeValue>& out) {
-			const double x = double(ctx.time) * double(in[0].x) + double(in[1].x);
+			// Vueltas dadas hasta ahora. Con la Frecuencia animada, la suma de lo que ha ido valiendo: la onda acelera o
+			// frena poco a poco (tiempo × frecuencia daría saltos al cambiarla).
+			double turns = double(ctx.time) * double(in[0].x);
+			double integral = 0.0;
+			if (ctx.integrate && ctx.integrate(n, "frequency", nullptr, double(ctx.time), integral)) turns = integral;
+			const double x = turns + double(in[1].x);
 			const double f = x - std::floor(x);
 			float s = 0.0f;
 			switch (n.option("wave", 0)) {
@@ -216,7 +221,11 @@ std::vector<NodeType> coreNodeTypes() {
 		};
 		t.outputs = { outputSocket("value", "Valor", SocketKind::Float) };
 		t.eval = [](const EvalContext& ctx, const Node& n, const std::vector<NodeValue>& in, std::vector<NodeValue>& out) {
-			const double x = double(ctx.time) / std::max(double(in[0].x), 0.01);
+			double x = double(ctx.time) / std::max(double(in[0].x), 0.01);
+			// Con «Cada» animado: los cambios que han tocado hasta ahora, sumando poco a poco (sin saltos).
+			double integral = 0.0;
+			const auto perSecond = [](double every) { return 1.0 / std::max(every, 0.01); };
+			if (ctx.integrate && ctx.integrate(n, "interval", perSecond, double(ctx.time), integral)) x = integral;
 			const int64_t k = int64_t(std::floor(x));
 			const float f = float(x - std::floor(x));
 			const uint32_t salt = uint32_t(int32_t(std::lround(in[4].x))) + 101u;

@@ -24,6 +24,9 @@ class EmitterEditor;
 //   que se exporta, con el Fondo de la composición. La equirectangular pone la imagen en una esfera (core/Sphere.h).
 // Los valores sin cable son los de la composición (los mismos que el panel Propiedades), no del nodo.
 std::vector<NodeType> fluidNodeTypes();
+// Todos los tipos de nodo de una composición (los de core/nodes y los de este módulo), para quien no tiene a mano
+// el registro de ofApp (la animación de los nodos).
+const NodeRegistry& compNodeRegistry();
 
 // La Salida de una composición: el nodo "output" o el "outputEquirect" (solo hay uno). nullptr si no hay.
 bool isOutputType(const std::string& type);
@@ -107,6 +110,9 @@ struct CompDrive {
 CompDrive evaluateComp(const Composition& c, const NodeRegistry& reg, const EvalContext& ctx);
 // La composición en un fotograma (puede tener decimales: los subpasos de la simulación): animación + nodos.
 CompDrive compDriveAt(const Composition& c, const NodeRegistry& reg, double frame);
+// Pone en ctx lo que necesitan los nodos con entradas animadas que se suman en el tiempo (la Frecuencia del
+// Oscilador). c tiene que seguir existiendo mientras se use ctx.
+void setupIntegrals(EvalContext& ctx, const Composition& c);
 
 // Mantiene los nodos al día con la composición: una Salida, un Fluido por Fluido y un Emisor por emisor (los
 // emisores nuevos se conectan solos al Fluido defaultFluid). También construye los nodos de un proyecto antiguo.
@@ -131,10 +137,15 @@ bool sphereWidgets(Composition& c, const CompDrive& d);
 //   "emitter.<semilla>.<clave>" parámetros de un emisor
 //   "output.background"         el Fondo (nodo Salida)
 //   "sphere.<clave>"            los ajustes de la esfera (Salida equirectangular)
+//   "node.<id>.<clave>"         una entrada de cualquier otro nodo (Oscilador, Valor, Explosión...)
 std::string fluidPath(uint32_t fluid, const std::string& key);
 std::string spherePath(const std::string& key);
 std::string emitterPath(uint32_t seed, const std::string& key);
 std::string outputPath(const std::string& key);
+std::string nodePath(int node, const std::string& key);
+// Ruta de animación de una entrada de un nodo (la de su Fluido, su emisor, la Salida o la del nodo). "" si no se
+// puede animar (las de imagen y emisores, que solo van con cable).
+std::string inputAnimPath(const Node& n, const SocketDef& s);
 // Semilla del emisor de una ruta "emitter.N...". false si no es de un emisor.
 bool emitterPathSeed(const std::string& path, uint32_t& seed);
 
@@ -153,6 +164,8 @@ public:
 private:
 	Emitter* emitter(const std::string& path, std::string& key) const;
 	FluidParams* fluid(const std::string& path, std::string& key) const;
+	// Entrada de un nodo de una ruta "node.<id>.<clave>" (sin cable propio fuera del nodo). false si no lo es.
+	bool nodeInput(const std::string& path, Node*& n, const NodeType*& t, const SocketDef*& s) const;
 	Composition& c;
 };
 
@@ -182,8 +195,11 @@ public:
 	void onPasted(NodeGraph& g, const std::vector<int>& ids, const std::vector<std::any>& extras) override;
 	void onSelect(const Node& n) override;
 	std::vector<AddEntry> addEntries() override;
+	int animState(const Node& n, const SocketDef& s) const override;
+	bool keyframe(Node& n, const SocketDef& s, bool add) override;
 
 	std::string message; // para el panel Información
+	int frame = 0;       // fotograma actual (keyframes con I en los nodos)
 
 private:
 	Emitter* emitterOf(const Node& n) const;

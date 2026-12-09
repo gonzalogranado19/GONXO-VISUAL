@@ -42,11 +42,63 @@ void ofApp::drawProperties() {
 	ImGui::End();
 }
 
-// Una composición de nodos: el Fluido que se edita (estilo y ajustes), los emisores y la composición.
+// Una composición de nodos: las propiedades del nodo activo (el seleccionado en el panel Nodos, o el emisor elegido
+// en el visor), como el panel N de Blender, y debajo lo de toda la composición.
 void ofApp::drawCompProperties(gv::Composition& c, bool& changed) {
 	if (!c.fluid(activeFluid)) activeFluid = c.fluids.front().id;
+	syncEmitterPick(c);
 
 	// Cada sección deja a la izquierda el hueco de los rombos de keyframe (ver core/anim/AnimUi.h).
+	const int activeId = nodeEditor.activeNode();
+	const gv::Node* n = activeId ? c.graph.find(activeId) : nullptr;
+	if (!n) {
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextDisabled("Selecciona un nodo (panel Nodos) o un emisor (visor) para ver aquí sus propiedades.");
+		ImGui::PopTextWrapPos();
+		ImGui::Spacing();
+	} else if (n->type == "fluid" && c.fluid(n->bound)) {
+		activeFluid = n->bound;
+		drawFluidProperties(c, changed);
+	} else if (n->type == "emitter") {
+		const uint32_t seed = n->bound;
+		if (emitters.selectedSeed(c.emitters) != seed) emitters.select(c.emitters, seed);
+		const auto e = std::find_if(c.emitters.begin(), c.emitters.end(), [&](const gv::Emitter& x) { return x.seed == seed; });
+		if (e != c.emitters.end() && ImGui::CollapsingHeader((e->name + "###emisor").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+			Gutter gutter;
+			changed |= emitters.selectedPanel(c.emitters, outputAspect());
+		}
+	} else if (gv::isOutputType(n->type)) {
+		drawOutputNodeProperties(c, *n, changed);
+	} else {
+		drawNodeProperties(c, activeId, changed);
+	}
+
+	// Lo de toda la composición.
+	if (ImGui::CollapsingHeader("Composición###composicion", ImGuiTreeNodeFlags_DefaultOpen)) {
+		Gutter gutter;
+		const std::string before = c.name;
+		ImGui::InputText("Nombre##composicion", &c.name);
+		changed |= c.name != before;
+		if (ImGui::IsItemDeactivated() && c.name.empty()) c.name = project.freeCompName();
+		help("Nombre de la composición (panel Proyecto y capas de la composición general).");
+		if (ImGui::Button("Nueva variación")) newVariation();
+		tooltip("Cambia la semilla: las gotas y los disparos salen distintos (la animación no cambia).");
+		ImGui::SameLine();
+		ImGui::TextDisabled("Variación #%u", c.seed);
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextDisabled("El Fondo y el tipo de salida (normal o equirectangular) están en el nodo Salida: selecciónalo "
+			"en el panel Nodos.");
+		ImGui::PopTextWrapPos();
+	}
+	// La lista de emisores, como el Outliner (plegada: cada emisor se edita al elegirlo).
+	if (ImGui::CollapsingHeader("Emisores###lista_emisores")) {
+		Gutter gutter;
+		changed |= emitters.listPanel(c.emitters, outputAspect());
+	}
+}
+
+// Nodo Fluido: el Fluido que se edita (estilo y ajustes).
+void ofApp::drawFluidProperties(gv::Composition& c, bool& changed) {
 	if (ImGui::CollapsingHeader("Fluido###fluido", ImGuiTreeNodeFlags_DefaultOpen)) {
 		Gutter gutter;
 		gv::FluidParams& f = *c.fluid(activeFluid);
@@ -56,11 +108,14 @@ void ofApp::drawCompProperties(gv::Composition& c, bool& changed) {
 		ImGui::SetNextItemWidth(std::max(ImGui::CalcItemWidth() - plusW - spacing, 20.0f));
 		if (ImGui::BeginCombo("##fluido_activo", f.name.c_str())) {
 			for (const auto& x : c.fluids) {
-				if (ImGui::Selectable(x.name.c_str(), x.id == activeFluid)) activeFluid = x.id;
+				if (ImGui::Selectable(x.name.c_str(), x.id == activeFluid)) {
+					activeFluid = x.id;
+					if (const gv::Node* fn = c.graph.findBound("fluid", x.id)) nodeEditor.selectOnly(fn->id);
+				}
 			}
 			ImGui::EndCombo();
 		}
-		tooltip("El Fluido que se edita aquí. También: clic en su nodo (panel Nodos).");
+		tooltip("El Fluido que se edita aquí (se selecciona su nodo). También: clic en su nodo (panel Nodos).");
 		ImGui::SameLine(0.0f, spacing);
 		if (ImGui::Button("+##nuevo_fluido", ImVec2(plusW, 0.0f))) {
 			// Su nodo, debajo del último Fluido.
@@ -71,7 +126,7 @@ void ofApp::drawCompProperties(gv::Composition& c, bool& changed) {
 				pos = any ? glm::vec2(pos.x, std::max(pos.y, n.pos.y + 260.0f)) : n.pos + glm::vec2(0.0f, 260.0f);
 				any = true;
 			}
-			gv::addFluid(c, pos, &f); // f deja de valer
+			nodeEditor.selectOnly(gv::addFluid(c, pos, &f)); // f deja de valer
 			activeFluid = c.fluids.back().id;
 			changed = true;
 			setStatus(c.fluids.back().name + " añadido (copia del anterior), encima de lo que ya se veía. "
@@ -106,11 +161,6 @@ void ofApp::drawCompProperties(gv::Composition& c, bool& changed) {
 			if (sel) ImGui::PopStyleColor();
 		}
 		ImGui::TextDisabled("La textura del líquido. El color lo pone cada emisor.");
-	}
-
-	if (ImGui::CollapsingHeader("Emisores", ImGuiTreeNodeFlags_DefaultOpen)) {
-		Gutter gutter;
-		changed |= emitters.panel(c.emitters, outputAspect());
 	}
 
 	// Los parámetros con cable en el panel Nodos se ven morados, con el valor de cada momento.
@@ -149,47 +199,187 @@ void ofApp::drawCompProperties(gv::Composition& c, bool& changed) {
 		Gutter gutter;
 		for (const char* key : { "glow", "glowRadius", "glowThreshold" }) changed |= gv::fluidParamWidget(key, f, drive);
 	}
+}
 
-	if (ImGui::CollapsingHeader("Composición###composicion", ImGuiTreeNodeFlags_DefaultOpen)) {
-		Gutter gutter;
-		const std::string before = c.name;
-		ImGui::InputText("Nombre##composicion", &c.name);
-		changed |= c.name != before;
-		if (ImGui::IsItemDeactivated() && c.name.empty()) c.name = project.freeCompName();
-		help("Nombre de la composición (panel Proyecto y capas de la composición general).");
-		changed |= gv::backgroundWidget(c, drive);
-		// Salida normal o equirectangular: los dos nodos de «Opciones de salida» (panel Nodos).
-		{
-			const bool eq = gv::compEquirect(c);
-			int kind = eq ? 1 : 0;
-			const char* kinds[] = { "Normal", "Equirectangular" };
-			if (ImGui::Combo("Salida##tipo", &kind, kinds, 2) && (kind == 1) != eq) {
-				const uint32_t id = c.id;
-				const bool want = kind == 1;
-				later([this, id, want] {
-					gv::Composition* cc = project.comp(id);
-					if (!cc) return;
-					const gv::Node* out = gv::findOutput(cc->graph);
-					std::string msg;
-					gv::switchOutput(*cc, want, out ? out->pos : glm::vec2(600.0f, 0.0f), msg);
-					markChanged();
-					if (!msg.empty()) setStatus(msg);
-				});
+// Nodo Salida o Salida equirectangular: el Fondo, el tipo de salida y los ajustes de la esfera.
+void ofApp::drawOutputNodeProperties(gv::Composition& c, const gv::Node& n, bool& changed) {
+	const bool eq = n.type == "outputEquirect";
+	if (!ImGui::CollapsingHeader(eq ? "Nodo Salida equirectangular###nodo_salida" : "Nodo Salida###nodo_salida",
+		ImGuiTreeNodeFlags_DefaultOpen)) {
+		return;
+	}
+	Gutter gutter;
+	changed |= gv::backgroundWidget(c, drive);
+	// Salida normal o equirectangular: los dos nodos de «Opciones de salida» (panel Nodos).
+	int kind = eq ? 1 : 0;
+	const char* kinds[] = { "Normal", "Equirectangular" };
+	if (ImGui::Combo("Salida##tipo", &kind, kinds, 2) && (kind == 1) != eq) {
+		const uint32_t id = c.id;
+		const bool want = kind == 1;
+		later([this, id, want] {
+			gv::Composition* cc = project.comp(id);
+			if (!cc) return;
+			const gv::Node* out = gv::findOutput(cc->graph);
+			std::string msg;
+			const int node = gv::switchOutput(*cc, want, out ? out->pos : glm::vec2(600.0f, 0.0f), msg);
+			if (node && openComp == id) nodeEditor.selectOnly(node); // Propiedades sigue enseñando la Salida
+			markChanged();
+			if (!msg.empty()) setStatus(msg);
+		});
+	}
+	help("Normal: la imagen plana, a la resolución de la Salida del proyecto.\n"
+		"Equirectangular: la composición puesta en una esfera; se exporta la imagen 2:1 que usan las pantallas "
+		"esféricas, los vídeos 360° y las cúpulas. En el visor, «Vista» la enseña en 3D.\n"
+		"Es el nodo de la sección «Opciones de salida» del menú Añadir del panel Nodos.");
+	if (eq) {
+		ImGui::SeparatorText("Esfera");
+		changed |= gv::sphereWidgets(c, drive);
+	}
+}
+
+// Cualquier otro nodo (Oscilador, Valor, Mezclar imágenes, Explosión...): sus opciones y sus entradas, con el rombo
+// de keyframe de cada valor. Lo que mueve un cable sale morado, con su valor de ahora.
+void ofApp::drawNodeProperties(gv::Composition& c, int nodeId, bool& changed) {
+	gv::Node* n = c.graph.find(nodeId);
+	const gv::NodeType* t = n ? nodeTypes.find(n->type) : nullptr;
+	if (!t) return;
+	gv::CompNodeHost host(c, emitters, outputAspect(), activeFluid);
+	host.frame = frame;
+	std::string title = host.title(*n, *t);
+	if (n->muted) title += "  (silenciado)";
+	if (!ImGui::CollapsingHeader((title + "###nodo").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
+	Gutter gutter;
+	ImGui::PushID(nodeId);
+	if (!t->help.empty()) {
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextDisabled("%s", t->help.c_str());
+		ImGui::PopTextWrapPos();
+	}
+	const gv::EvalContext ctx = evalContext();
+	gv::NodeEval ev(c.graph, nodeTypes, ctx, &host);
+
+	// Lo que da ahora, para ver qué hace.
+	if (t->eval) {
+		for (int i = 0; i < int(t->outputs.size()); ++i) {
+			const gv::SocketDef& o = t->outputs[i];
+			const gv::NodeValue v = ev.output(*n, i);
+			if (o.kind == gv::SocketKind::Float) {
+				ImGui::TextDisabled("%s ahora: %.3f", o.label.c_str(), v.x);
+			} else if (o.kind == gv::SocketKind::Color) {
+				ImGui::TextDisabled("%s ahora:", o.label.c_str());
+				ImGui::SameLine();
+				const float h = ImGui::GetTextLineHeight();
+				ImGui::ColorButton("##ahora", ImVec4(v.x, v.y, v.z, 1.0f), ImGuiColorEditFlags_NoTooltip, ImVec2(h * 2.0f, h));
 			}
-			help("Normal: la imagen plana, a la resolución de la Salida del proyecto.\n"
-				"Equirectangular: la composición puesta en una esfera; se exporta la imagen 2:1 que usan las pantallas "
-				"esféricas, los vídeos 360° y las cúpulas. En el visor, «Vista» la enseña en 3D.\n"
-				"Es el nodo de la sección «Opciones de salida» del menú Añadir del panel Nodos.");
 		}
-		if (ImGui::Button("Nueva variación")) newVariation();
-		tooltip("Cambia la semilla: las gotas y los disparos salen distintos (la animación no cambia).");
-		ImGui::SameLine();
-		ImGui::TextDisabled("Variación #%u", c.seed);
 	}
 
-	if (gv::compEquirect(c) && ImGui::CollapsingHeader("Salida equirectangular", ImGuiTreeNodeFlags_DefaultOpen)) {
-		Gutter gutter;
-		changed |= gv::sphereWidgets(c, drive);
+	// Opciones (Forma del Oscilador, Fusión...).
+	for (const auto& o : t->options) {
+		int v = n->option(o);
+		host.getOption(*n, o, v);
+		const auto setOption = [&](int value) {
+			if (!host.setOption(*n, o, value)) n->options[o.key] = value;
+			changed = true;
+		};
+		const std::string id = o.label + "##" + o.key;
+		if (o.items.empty()) {
+			bool b = v != 0;
+			if (ImGui::Checkbox(id.c_str(), &b)) setOption(b ? 1 : 0);
+		} else {
+			v = std::clamp(v, 0, int(o.items.size()) - 1);
+			if (ImGui::BeginCombo(id.c_str(), o.items[v].c_str())) {
+				for (int i = 0; i < int(o.items.size()); ++i) {
+					if (ImGui::Selectable(o.items[i].c_str(), i == v) && i != v) setOption(i);
+				}
+				ImGui::EndCombo();
+			}
+		}
+		if (!o.help.empty()) help(o.help.c_str());
+	}
+
+	// Entradas, por secciones.
+	std::string section;
+	for (const auto& s : t->inputs) {
+		if ((t->inputVisible && !t->inputVisible(*n, s)) || !host.inputVisible(*n, s)) continue;
+		const std::string sec = host.section(*n, s);
+		if (sec != section) {
+			section = sec;
+			if (!sec.empty()) ImGui::SeparatorText(sec.c_str());
+		}
+		const std::string label = host.label(*n, s);
+		const std::string id = label + "##" + s.key;
+		if (s.kind == gv::SocketKind::Image || s.kind == gv::SocketKind::Emitter) {
+			// Solo van con cables: qué hay conectado.
+			std::string names;
+			for (const gv::Link* l : c.graph.linksInto(n->id, s.key)) {
+				const gv::Node* from = c.graph.find(l->fromNode);
+				const gv::NodeType* ft = from ? nodeTypes.find(from->type) : nullptr;
+				if (ft) names += (names.empty() ? "" : ", ") + host.title(*from, *ft);
+			}
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::Text("%s:", label.c_str());
+			ImGui::SameLine();
+			ImGui::TextDisabled("%s", names.empty() ? "nada conectado (arrastra un cable en el panel Nodos)" : names.c_str());
+			ImGui::PopTextWrapPos();
+			if (!s.help.empty()) help(s.help.c_str());
+			continue;
+		}
+		const std::string path = gv::inputAnimPath(*n, s);
+		if (!path.empty()) gv::animBegin(path);
+		const bool linked = ev.activeLink(*n, s.key) != nullptr;
+		gv::NodeValue v = linked ? ev.input(*n, s) : ev.own(*n, s);
+		bool edited = false;
+		if (linked) gv::beginDriven();
+		if (s.kind == gv::SocketKind::Color) {
+			float col[3] = { v.x, v.y, v.z };
+			if (ImGui::ColorEdit3(id.c_str(), col, ImGuiColorEditFlags_Float)) {
+				v = { col[0], col[1], col[2] };
+				edited = true;
+			}
+		} else {
+			float f = v.x;
+			if (s.free) {
+				edited = ImGui::DragFloat(id.c_str(), &f, 0.01f + std::abs(f) * 0.005f, 0.0f, 0.0f, s.format.c_str());
+			} else {
+				ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
+				if (s.log) flags |= ImGuiSliderFlags_Logarithmic;
+				edited = ImGui::SliderFloat(id.c_str(), &f, s.min, s.max, s.format.c_str(), flags);
+			}
+			v = gv::NodeValue(f);
+		}
+		if (linked) {
+			gv::endDriven();
+		} else if (edited) {
+			if (!host.setValue(*n, s, v)) n->values[s.key] = v;
+			changed = true;
+		}
+		if (!path.empty()) gv::animEnd();
+		std::string tip = s.help;
+		if (linked) tip += std::string(tip.empty() ? "" : "\n") + "Lo mueve un cable (panel Nodos).";
+		if (!tip.empty()) help(tip.c_str());
+	}
+	ImGui::PopID();
+}
+
+// Elegir un emisor en el visor (o en la lista) lo hace el nodo activo, aunque ya estuviera elegido; un clic en vacío
+// deja de enseñarlo. Un emisor recién añadido en el visor aún no tiene nodo: se espera a que lo tenga.
+void ofApp::syncEmitterPick(gv::Composition& c) {
+	if (emitters.pickCount() != seenPicks) {
+		seenPicks = emitters.pickCount();
+		pendingPick = emitters.selectedSeed(c.emitters);
+		if (!pendingPick) {
+			const gv::Node* n = c.graph.find(nodeEditor.activeNode());
+			if (n && n->type == "emitter") nodeEditor.clearSelection();
+			return;
+		}
+	}
+	if (!pendingPick) return;
+	if (const gv::Node* n = c.graph.findBound("emitter", pendingPick)) {
+		nodeEditor.selectOnly(n->id);
+		pendingPick = 0;
+	} else if (std::none_of(c.emitters.begin(), c.emitters.end(), [&](const gv::Emitter& e) { return e.seed == pendingPick; })) {
+		pendingPick = 0; // ya no existe
 	}
 }
 

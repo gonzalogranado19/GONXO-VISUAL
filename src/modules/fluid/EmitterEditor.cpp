@@ -460,6 +460,7 @@ bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, c
 		renaming = -1;
 		const Hit h = showOverlays ? hitTest(list, mouse) : Hit {};
 		selected = h.index;
+		++picks;
 		drag = h.part;
 		if (h.index >= 0) {
 			dragStart = list[h.index];
@@ -614,13 +615,16 @@ bool EmitterEditor::add(std::vector<Emitter>& list, int mode, int shape, glm::ve
 	e.name = nextName(list, emitterModeBaseName(mode));
 	list.push_back(e);
 	selected = int(list.size()) - 1;
+	++picks;
 	renaming = -1;
 	return true;
 }
 
 bool EmitterEditor::duplicateSelected(std::vector<Emitter>& list) {
 	if (!hasSelection(list)) return false;
-	return duplicate(list, list[selected].seed) != 0;
+	if (!duplicate(list, list[selected].seed)) return false;
+	++picks; // la copia queda elegida (desde el visor o la lista; desde los nodos lo decide el editor de nodos)
+	return true;
 }
 
 bool EmitterEditor::deleteSelected(std::vector<Emitter>& list) {
@@ -780,7 +784,7 @@ bool angleDial(const char* label, float& degrees, const char* helpText) {
 }
 
 //--------------------------------------------------------------
-bool EmitterEditor::panel(std::vector<Emitter>& list, float aspect) {
+bool EmitterEditor::listPanel(std::vector<Emitter>& list, float aspect) {
 	bool changed = false;
 	if (!hasSelection(list)) selected = -1;
 	if (renaming >= int(list.size())) renaming = -1;
@@ -821,6 +825,7 @@ bool EmitterEditor::panel(std::vector<Emitter>& list, float aspect) {
 				const std::string label = std::string(e.type == Emitter::Line ? "/  " : "o  ") + e.name + note;
 				if (ImGui::Selectable(label.c_str(), selected == i, ImGuiSelectableFlags_AllowDoubleClick)) {
 					selected = i;
+					++picks;
 					grabbing = false;
 					if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
 						renaming = i;
@@ -861,17 +866,13 @@ bool EmitterEditor::panel(std::vector<Emitter>& list, float aspect) {
 	if (ImGui::Button("Borrar", ImVec2(bw, 0))) changed |= deleteSelected(list);
 	tooltip("Borrar el emisor seleccionado (en el visor: X o Supr)");
 	ImGui::EndDisabled();
-
-	if (!hasSelection(list)) {
-		ImGui::Spacing();
-		ImGui::TextDisabled(list.empty() ? "No hay emisores. Pon el ratón en el visor y pulsa Mayús+A."
-		                                       : "Selecciona un emisor en el visor o en la lista.");
-		return changed;
-	}
-	ImGui::Spacing();
-	ImGui::SeparatorText(list[selected].name.c_str());
-	changed |= emitterProperties(list[selected], aspect);
+	if (list.empty()) ImGui::TextDisabled("No hay emisores. Pon el ratón en el visor y pulsa Mayús+A.");
 	return changed;
+}
+
+bool EmitterEditor::selectedPanel(std::vector<Emitter>& list, float aspect) {
+	if (!hasSelection(list)) return false;
+	return emitterProperties(list[selected], aspect);
 }
 
 //--------------------------------------------------------------

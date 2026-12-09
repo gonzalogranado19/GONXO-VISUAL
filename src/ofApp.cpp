@@ -129,6 +129,8 @@ void ofApp::openComposition(uint32_t id) {
 		emitters.reset(c->emitters);
 	}
 	nodeEditor.reset(true);
+	seenPicks = emitters.pickCount(); // lo elegido en la otra composición no cuenta aquí
+	pendingPick = 0;
 	timelineEditor.reset();
 	frame = std::clamp(frame, 0, timeline().lastFrame());
 	applyAnimationNow();
@@ -449,6 +451,7 @@ gv::EvalContext ofApp::evalContext() const {
 	const gv::Composition* c = openComp ? project.comp(openComp) : nullptr;
 	ctx.time = float(double(frame) / std::max(project.fps(), 1));
 	ctx.seed = c ? c->seed : 1;
+	if (c) gv::setupIntegrals(ctx, *c);
 	return ctx;
 }
 
@@ -1309,6 +1312,7 @@ void ofApp::drawNodes() {
 		return;
 	}
 	gv::CompNodeHost host(*c, emitters, outputAspect(), activeFluid);
+	host.frame = frame;
 	if (ImGui::BeginMenuBar()) {
 		nodeEditor.menuBar(c->graph, nodeTypes, host);
 		ImGui::TextDisabled("· %s", c->name.c_str());
