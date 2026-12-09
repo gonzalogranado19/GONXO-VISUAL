@@ -107,6 +107,8 @@ Efectos (Mayús+A › **Efectos**):
 - **Colisión**: conecta a «Emisores» la salida de dos o más emisores (o a «Fluidos» la Imagen de dos o más
   Fluidos) y su líquido choca en vez de atravesarse. Los emisores siguen conectados también a su Fluido. Fuerza
   0 = se atraviesan; 1 = chocan; más = se apartan con más fuerza.
+- Los dos tienen una salida verde **Imagen**: llévala a la Salida (o a Mezclar imágenes) y deja pasar la imagen de
+  sus Fluidos, para que la cadena acabe en la Salida como en Blender.
 
 Tipos de emisor (en Propiedades › Tipo, o en su nodo; cambiarlo conserva posición, color, keyframes y cables):
 **Gotas** sueltas sin parar; **Chorro continuo**, que sale seguido desde «Empieza a los» durante «Duración»

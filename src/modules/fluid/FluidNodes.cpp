@@ -90,6 +90,13 @@ SocketDef multiSocket(const char* key, const char* label, SocketKind kind, const
 	return s;
 }
 
+// Salida verde «Imagen» de los nodos de Efectos: deja pasar la imagen de los Fluidos que toca el efecto.
+SocketDef effectImageSocket(const char* help) {
+	SocketDef s = outputSocket("image", "Imagen", SocketKind::Image);
+	s.help = help;
+	return s;
+}
+
 // Centro del emisor (Punto: su posición; Línea: el centro del segmento).
 glm::vec2 emitterCenter(const Emitter& e) {
 	return e.type == Emitter::Line ? (e.a + e.b) * 0.5f : e.a;
@@ -528,7 +535,8 @@ std::vector<NodeType> fluidNodeTypes() {
 			"sale en muchos rayos a la vez, en todas las direcciones (o en abanico, con menos Apertura). Con Disparo único "
 			"es una sola explosión en su Momento; con Disparos, una cada Separación. El Empuje, el Grosor, la Duración y el "
 			"color son los del emisor: con color Al azar cada rayo es de un color y con Rueda los rayos dan la vuelta a la "
-			"rueda de color. La Cometa no explota.";
+			"rueda de color. La Cometa no explota. Su salida Imagen deja pasar la imagen del Fluido donde explota, para "
+			"llevarla a la Salida o a Mezclar imágenes.";
 		t.width = 180.0f;
 		SocketDef rays = numberSocket("rays", "Rayos", 12.0f, 3.0f, float(kMaxBurstRays), "%.0f", "Cuántos chorros salen a la vez.");
 		SocketDef spread = numberSocket("spread", "Apertura", 360.0f, 0.0f, 360.0f, "%.0f°",
@@ -538,7 +546,8 @@ std::vector<NodeType> fluidNodeTypes() {
 		SocketDef irregularity = numberSocket("irregularity", "Irregularidad", 0.3f, 0.0f, 1.0f, "%.2f",
 			"0 = rayos iguales y repartidos por igual. 1 = cada rayo con su dirección, su fuerza y su largo, al azar.");
 		t.inputs = { rays, spread, shock, irregularity };
-		t.outputs = { outputSocket("explosion", "Explosión", SocketKind::Float) };
+		t.outputs = { outputSocket("explosion", "Explosión", SocketKind::Float), effectImageSocket(
+			"La imagen del Fluido donde suelta líquido el emisor que explota. Llévala a la Salida o a Mezclar imágenes.") };
 		// Lo que sale por el cable es la Apertura de la explosión: la que recibe el emisor.
 		t.eval = [](const EvalContext&, const Node&, const std::vector<NodeValue>& in, std::vector<NodeValue>& out) {
 			out[0] = NodeValue(in[1].x);
@@ -553,7 +562,8 @@ std::vector<NodeType> fluidNodeTypes() {
 		t.help = "El líquido de lo que conectes aquí choca en vez de atravesarse: se frena, se aparta y se abre de lado. "
 			"Conecta la salida de dos o más Emisores a «Emisores» (el líquido de cada uno choca con el de los otros) o la "
 			"Imagen de dos o más Fluidos a «Fluidos» (todo su líquido choca). Los emisores siguen conectados también a su "
-			"Fluido. Hasta 4 nodos Colisión por composición y 4 emisores que chocan por Fluido.";
+			"Fluido. Hasta 4 nodos Colisión por composición y 4 emisores que chocan por Fluido. Su salida Imagen deja pasar "
+			"la imagen de esos Fluidos, uno encima de otro, para llevarla a la Salida o a Mezclar imágenes.";
 		t.width = 170.0f;
 		t.inputs = {
 			multiSocket("emitters", "Emisores", SocketKind::Emitter,
@@ -564,6 +574,8 @@ std::vector<NodeType> fluidNodeTypes() {
 				"0 = se atraviesan, como sin el nodo. 1 = chocan: se frenan y se abren de lado. Más = además se apartan "
 				"con más fuerza, como si rebotaran."),
 		};
+		t.outputs = { effectImageSocket("La imagen de los Fluidos que chocan (los de «Fluidos» y aquellos a los que van los "
+			"Emisores), uno encima de otro. Llévala a la Salida o a Mezclar imágenes.") };
 		types.push_back(t);
 	}
 	{
@@ -765,7 +777,8 @@ CompDrive evaluateComp(const Composition& c, const NodeRegistry& reg, const Eval
 	}
 	const NodeType* mixType = reg.find("mixImage");
 	std::set<int> visiting;
-	// Lo que sale por un conector de imagen. Un nodo silenciado: Fluido no da nada; Mezclar deja pasar su Fondo.
+	// Lo que sale por un conector de imagen. Un nodo silenciado: Fluido no da nada; Mezclar deja pasar su Fondo; los
+	// Efectos (Explosión, Colisión) siguen dejando pasar la imagen de sus Fluidos.
 	std::function<int(int)> build = [&](int nodeId) -> int {
 		const Node* n = g.find(nodeId);
 		if (!n || !visiting.insert(nodeId).second) return -1;
@@ -793,6 +806,56 @@ CompDrive evaluateComp(const Composition& c, const NodeRegistry& reg, const Eval
 					const int i = mixType->inputIndex("opacity");
 					if (i >= 0) op.opacity = std::clamp(ev.input(*n, mixType->inputs[i]).x, 0.0f, 1.0f);
 				}
+				d.ops.push_back(op);
+				result = int(d.ops.size()) - 1;
+			}
+		} else if (n->type == "collision" || n->type == "explosion") {
+			// Efectos: dejan pasar la imagen de los Fluidos que tocan, uno encima de otro (también silenciados: el
+			// efecto se apaga, la imagen sigue).
+			std::vector<int> parts;
+			std::set<uint32_t> shown; // Fluidos que ya van en parts
+			const auto addPart = [&](int op, size_t from) {
+				if (op < 0) return;
+				for (size_t k = from; k < d.ops.size(); ++k) {
+					if (d.ops[k].kind == ImageOp::Fluid) shown.insert(d.ops[k].fluid);
+				}
+				parts.push_back(op);
+			};
+			std::vector<int> emitterNodes;
+			if (n->type == "collision") {
+				for (const Link* l : g.linksInto(n->id, "fluids")) {
+					const size_t from = d.ops.size();
+					addPart(build(l->fromNode), from);
+				}
+				for (const Link* l : g.linksInto(n->id, "emitters")) emitterNodes.push_back(l->fromNode);
+			} else {
+				for (const auto& l : g.links) {
+					if (l.fromNode == n->id && l.fromSocket == "explosion" && l.toSocket == "spread") emitterNodes.push_back(l.toNode);
+				}
+			}
+			// Los Fluidos a los que van esos emisores.
+			for (int enId : emitterNodes) {
+				const Node* en = g.find(enId);
+				if (!en || en->type != "emitter") continue;
+				for (const auto& l : g.links) {
+					if (l.fromNode != enId || l.toSocket != "emitters") continue;
+					const Node* fn = g.find(l.toNode);
+					if (!fn || fn->type != "fluid" || shown.count(fn->bound)) continue;
+					const size_t from = d.ops.size();
+					addPart(build(fn->id), from);
+				}
+			}
+			for (int p : parts) {
+				if (result < 0) {
+					result = p;
+					continue;
+				}
+				ImageOp op;
+				op.kind = ImageOp::Mix;
+				op.a = result;
+				op.b = p;
+				op.blend = 0; // Normal, como al añadir un Fluido
+				op.opacity = 1.0f;
 				d.ops.push_back(op);
 				result = int(d.ops.size()) - 1;
 			}

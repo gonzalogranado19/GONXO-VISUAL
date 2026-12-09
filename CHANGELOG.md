@@ -19,6 +19,9 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
   «Fluidos» (choca todo su líquido). Fuerza: 0 = se atraviesan, 1 = chocan, más = además se apartan con más fuerza.
   Hasta 4 nodos Colisión por composición y 4 emisores que chocan por Fluido. El resultado es el mismo en cada
   fotograma, también al exportar.
+- Explosión y Colisión tienen una salida verde **Imagen** para llevarlas a la Salida (o a Mezclar imágenes), como
+  en Blender: deja pasar la imagen de los Fluidos del efecto (el Fluido donde explota el emisor; los Fluidos que
+  chocan, uno encima de otro). Silenciado (M), el efecto se apaga pero la imagen sigue pasando.
 
 ## [0.9.0] - 2026-12-07
 

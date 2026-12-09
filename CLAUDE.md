@@ -110,4 +110,6 @@ Explosión y Colisión (rama `feature/explosion-colision`, sale de `main`, sin c
 `FluidSim::bodies` (tinta de cada emisor que choca, advectada como la tinta) y si el Fluido entero choca.
 `CompPlayer::step` suma los cuerpos de todos en `collisionTotal` (`addBodies`) antes de avanzar cada Fluido, y el pase
 `kCollide` frena y aparta cada cuerpo del resto de su grupo (lo propio se lee a la resolución del total).
+Los dos tienen salida "image" (`effectImageSocket`): en `evaluateComp` › `build` dejan pasar sus Fluidos con `ImageOp`
+Fluid/Mix (Normal), también silenciados.
 **Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, transformar capas, ambilight o audio).

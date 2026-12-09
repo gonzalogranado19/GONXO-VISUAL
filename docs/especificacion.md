@@ -97,7 +97,8 @@ continuo, un aspersor de chorros finos (repartiéndose el líquido para que no s
 que lleva de cada emisor que choca (hasta 4 por Fluido) o usa su tinta entera (entrada «Fluidos»); antes de cada
 paso se suma lo de todos los Fluidos de la composición y cada cuerpo deja de avanzar hacia el líquido de los otros
 de su grupo y se aparta con un empujón acotado (estable con cualquier Fuerza). Hasta 4 nodos Colisión (grupos) por
-composición. Pendiente: que el choque pinte (salpicaduras o mezcla de color en el borde) y Colisión con máscaras.
+composición. Los dos tienen una salida Imagen que deja pasar la de sus Fluidos (el del emisor que explota; los que
+chocan, con Mezclar Normal uno encima de otro), también silenciados. Pendiente: que el choque pinte (salpicaduras o mezcla de color en el borde) y Colisión con máscaras.
 
 ## Línea de tiempo
 
