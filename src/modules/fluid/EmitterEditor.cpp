@@ -26,11 +26,6 @@ glm::vec2 screenDir(float deg) {
 	return { std::cos(r), -std::sin(r) };
 }
 
-float wrap360(float a) {
-	a = std::fmod(a, 360.0f);
-	return a < 0.0f ? a + 360.0f : a;
-}
-
 glm::vec2 clamp01(const glm::vec2& v) {
 	return glm::clamp(v, glm::vec2(0.0f), glm::vec2(1.0f));
 }
@@ -503,7 +498,8 @@ bool EmitterEditor::viewer(std::vector<Emitter>& list, const ImVec2& imageMin, c
 			if (len > 2.0f) {
 				float a = glm::degrees(std::atan2(v.y, v.x));
 				if (io.KeyCtrl) a = std::round(a / 15.0f) * 15.0f;
-				e.angle = wrap360(a);
+				// Las vueltas se suman: dar la vuelta entera con la flecha deja 360° más (como en After Effects).
+				e.angle = limitAngle(nearestAngle(a, e.angle));
 			}
 			e.push = std::clamp(std::max(len - g.base, 0.0f) / g.arrow * kPushReference, 0.0f, 2000.0f);
 			break;
@@ -736,7 +732,7 @@ bool angleDial(const char* label, float& degrees, const char* helpText) {
 		if (dx * dx + dy * dy > 9.0f) {
 			float a = glm::degrees(std::atan2(dy, dx));
 			if (io.KeyCtrl) a = std::round(a / 15.0f) * 15.0f;
-			a = wrap360(a);
+			a = limitAngle(nearestAngle(a, degrees)); // dando vueltas al dial se suman vueltas
 			if (a != degrees) {
 				degrees = a;
 				changed = true;
@@ -762,9 +758,10 @@ bool angleDial(const char* label, float& degrees, const char* helpText) {
 	ImGui::SameLine();
 	const float y = ImGui::GetCursorPosY() + r - h * 0.5f;
 	ImGui::SetCursorPosY(y);
+	// Vueltas y grados, como la Rotación de After Effects («1x +90°»).
 	float v = degrees;
-	if (ImGui::DragFloat(label, &v, 1.0f, 0.0f, 360.0f, "%.0f°", ImGuiSliderFlags_WrapAround)) {
-		degrees = wrap360(v);
+	if (angleTurnsInput(label, v)) {
+		degrees = v;
 		changed = true;
 	}
 	if (helpText) {

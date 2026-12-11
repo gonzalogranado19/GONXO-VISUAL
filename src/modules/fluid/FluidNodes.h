@@ -160,6 +160,7 @@ public:
 	int order(const std::string& path) const override;
 	bool isColor(const std::string& path) const override;
 	std::string format(const std::string& path) const override;
+	bool isAngle(const std::string& path) const override;
 
 private:
 	Emitter* emitter(const std::string& path, std::string& key) const;

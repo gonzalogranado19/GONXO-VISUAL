@@ -362,7 +362,9 @@ void ofApp::drawNodeProperties(gv::Composition& c, int nodeId, bool& changed) {
 			}
 		} else {
 			float f = v.x;
-			if (s.free) {
+			if (s.angle) {
+				edited = gv::angleTurnsInput(id.c_str(), f); // vueltas y grados, como After Effects
+			} else if (s.free) {
 				edited = ImGui::DragFloat(id.c_str(), &f, 0.01f + std::abs(f) * 0.005f, 0.0f, 0.0f, s.format.c_str());
 			} else {
 				ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;

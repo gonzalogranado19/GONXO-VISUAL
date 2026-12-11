@@ -1432,7 +1432,8 @@ bool TimelineEditor::draw(Timeline& t, Animation& a, AnimHost& host, Transport& 
 						ImGui::GetColorU32(ImVec4(v.x, v.y, v.z, 1.0f)), 2.0f);
 				} else {
 					char buf[32];
-					std::snprintf(buf, sizeof(buf), host.format(r.path).c_str(), v.x);
+					if (host.isAngle(r.path)) std::snprintf(buf, sizeof(buf), "%s", angleText(v.x).c_str()); // «1x +90°»
+					else std::snprintf(buf, sizeof(buf), host.format(r.path).c_str(), v.x);
 					valueX -= ImGui::CalcTextSize(buf).x;
 					dl->AddText(ImVec2(valueX, ty), dim, buf);
 				}

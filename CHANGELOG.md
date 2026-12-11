@@ -50,6 +50,11 @@ Formato: cada versión lista lo añadido, cambiado y corregido. Las versiones si
   Fondo y tipo de salida (y la Esfera si es equirectangular); cualquier otro nodo: sus opciones, sus entradas con
   keyframes y lo que da ahora. Sin nada seleccionado, un aviso. La lista de emisores (Añadir, Duplicar, Borrar)
   está en la sección plegable **Emisores**.
+- **Ángulos con vueltas**, como la Rotación de After Effects: la Dirección de un emisor (y los demás ángulos:
+  los del Fluido, la Esfera y las entradas de los nodos) ya no se queda en 0–360°. Se escribe en dos casillas,
+  vueltas y grados, «1x +90°» = 450°: con un keyframe en 90° y otro en «1x +90°» el emisor da una vuelta entera en
+  el mismo sentido. Girar la flecha del emisor en el visor o el dial de Propiedades suma las vueltas sin saltar; la
+  línea de tiempo y el nodo Emisor enseñan el valor igual. Los proyectos guardados se abren igual.
 
 ### Corregido
 - Panel Nodos: al añadir un nodo con el ratón fuera de la ventana (Intro en el buscador), el nodo se quedaba en un

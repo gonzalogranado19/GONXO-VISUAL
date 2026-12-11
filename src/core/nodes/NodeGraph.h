@@ -31,7 +31,7 @@ struct SocketDef {
 	float min = 0.0f, max = 1.0f;
 	std::string format = "%.2f";
 	bool log = false;           // deslizador logarítmico
-	bool angle = false;         // grados que dan la vuelta (0..360)
+	bool angle = false;         // grados con vueltas (450° = «1x +90°»); min/max solo para el dial
 	bool free = false;          // sin límites: casilla de arrastrar en vez de deslizador
 	bool field = false;         // solo casilla, sin conector (el número del nodo Valor)
 	bool multi = false;         // admite varios cables (Fluido › Emisores)

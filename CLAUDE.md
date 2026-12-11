@@ -127,4 +127,9 @@ con la entrada del host (`CompNodeHost::addEntries`) para que salga con keyframe
 Keyframes con asas Bézier (`Keyframe::customIn/Out`, `influenceIn/Out`, `slopeIn/Out`; `outHandle` / `inHandle`
 dan las automáticas si no están puestas); el Editor de gráficas es un modo de `TimelineEditor` (`graph`,
 `toggleGraph`, `dragHandle`, `shiftValues`; Mayús+F3).
+Vueltas en los ángulos (rama `feature/vueltas-direccion`, sale de `feature/recorrido-pluma`, sin cambio de formato):
+los `SocketDef::angle` ya no se envuelven a 0..360 (`limit` › `limitAngle`, hasta ±1000 vueltas). Helpers en
+`src/core/Ui.*`: `angleText` («1x +90°», como After Effects), `nearestAngle` (la flecha del visor y el dial suman
+vueltas), `angleTurnsInput` (casillas de vueltas y grados; la usan `angleDial` y `drawNodeProperties`). El nodo y la
+línea de tiempo enseñan el texto (`AnimHost::isAngle`).
 **Siguiente:** por decidir con Gonzalo (vídeo 6K, editor de gráficas, transformar capas, ambilight o audio).

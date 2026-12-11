@@ -1,4 +1,5 @@
 #include "NodeEditor.h"
+#include "core/Ui.h"
 #include "core/anim/AnimUi.h"
 #include "imgui_stdlib.h"
 
@@ -496,7 +497,13 @@ bool NodeEditor::drawNode(Node& n, const NodeType* t, NodeHost& host, NodeEval& 
 						ImGui::SetCursorScreenPos(ImVec2(L.min.x + padX, wy));
 						ImGui::SetNextItemWidth(innerW);
 						const std::string fmt = label + "  " + s.format;
-						if (s.free) {
+						if (s.angle) {
+							// Ángulo con vueltas («1x +90°», como After Effects): sin tope, cada 360° es una vuelta.
+							std::string shown = label + "  " + angleText(f);
+							for (size_t p = shown.find('%'); p != std::string::npos; p = shown.find('%', p + 2)) shown.insert(p, "%");
+							edited = ImGui::DragFloat("##valor", &f, 1.0f, 0.0f, 0.0f, shown.c_str());
+							if (edited) f = limitAngle(f);
+						} else if (s.free) {
 							edited = ImGui::DragFloat("##valor", &f, 0.01f + std::abs(f) * 0.005f, 0.0f, 0.0f, fmt.c_str());
 						} else {
 							ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;

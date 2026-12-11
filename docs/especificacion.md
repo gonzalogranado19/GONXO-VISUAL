@@ -150,6 +150,13 @@ trabajo al crearlo) da la Posición X / Y y la Dirección del punto que lo recor
 (velocidad constante) o por tramos. Conectado a la posición de un emisor, su trayectoria se ve en el visor; la
 Dirección conectada a la del emisor lo orienta hacia donde va.
 
+**Ángulos con vueltas (sin cambio de formato):** como la Rotación de After Effects, los ángulos (Dirección del
+emisor, los del Fluido y la Esfera, y las entradas de ángulo de los nodos) guardan sus vueltas en vez de quedarse en
+0–360°: 450° se enseña «1x +90°» (vueltas hacia el cero: -450° = «-1x -90°») y se edita en dos casillas, vueltas y
+grados. Así, de un keyframe en 90° a otro en «1x +90°» hay una vuelta entera en el mismo sentido. La flecha del
+visor y el dial suman las vueltas al girar (siempre el giro más corto desde el valor anterior). Se guardan hasta
+1000 vueltas (`limitAngle`); los ángulos ya eran números en el proyecto, así que los antiguos se abren igual.
+
 ## Render y exportación
 
 Fotograma a fotograma a la resolución final (no en tiempo real). Panel Output (resolución libre, fps, rango,

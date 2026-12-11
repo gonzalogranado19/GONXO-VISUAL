@@ -52,6 +52,10 @@ este fotograma. Cambiar un parámetro animado crea su keyframe solo. I en el vis
 seleccionado. Las entradas de los nodos (la Frecuencia del Oscilador, por ejemplo) también: rombo en Propiedades o
 I con el ratón encima del valor en el nodo.
 
+Ángulos con vueltas, como la Rotación de After Effects: la Dirección (y cualquier ángulo) se escribe en vueltas y
+grados, «1x +90°» = una vuelta y 90° = 450°. Un keyframe en 90° y otro en «1x +90°» dan una vuelta entera en el
+mismo sentido; «-1x» va hacia el otro lado. Girar la flecha del emisor en el visor o el dial suma las vueltas.
+
 Propiedades (panel de la derecha), como el panel N de Blender: enseña el nodo seleccionado en el panel Nodos (o el
 emisor elegido en el visor) y, debajo, lo de toda la composición: Composición, Emisores (la lista), Salida,
 Exportar y Simulación.

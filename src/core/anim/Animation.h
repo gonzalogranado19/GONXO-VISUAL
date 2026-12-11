@@ -103,6 +103,8 @@ public:
 	virtual int order(const std::string& path) const = 0;           // para ordenar las filas
 	virtual bool isColor(const std::string& path) const = 0;
 	virtual std::string format(const std::string& path) const = 0;  // "%.2f"
+	// Ángulo con vueltas (se enseña como «1x +90°», igual que la Rotación de After Effects).
+	virtual bool isAngle(const std::string& path) const { return false; }
 };
 
 // Pone en el proyecto los valores de la animación en ese fotograma.

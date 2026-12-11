@@ -16,15 +16,11 @@ namespace {
 const float kEmitterNodeStep = 150.0f; // separación vertical entre nodos Emisor nuevos
 const float kFluidNodeStep = 260.0f;   // y entre nodos Fluido
 
-float wrap360(float a) {
-	a = std::fmod(a, 360.0f);
-	return a < 0.0f ? a + 360.0f : a;
-}
-
-// Valor que llega por un cable, dentro del rango del parámetro (los ángulos dan la vuelta).
+// Valor que se pone en un parámetro (a mano, con keyframes o por un cable), dentro de su rango. Los ángulos guardan
+// sus vueltas, como la Rotación de After Effects: de 90° a 450° hay una vuelta entera.
 float limit(const SocketDef& s, float v) {
 	if (!std::isfinite(v)) v = s.min;
-	return s.angle ? wrap360(v) : std::clamp(v, s.min, s.max);
+	return s.angle ? limitAngle(v) : std::clamp(v, s.min, s.max);
 }
 
 NodeValue fromColor(const ofFloatColor& c) {
@@ -1445,6 +1441,19 @@ std::string CompAnimHost::format(const std::string& path) const {
 	const Emitter* e = emitter(path, key);
 	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
 	return p ? p->socket.format : "%.2f";
+}
+
+bool CompAnimHost::isAngle(const std::string& path) const {
+	std::string key;
+	Node* n = nullptr;
+	const NodeType* t = nullptr;
+	const SocketDef* s = nullptr;
+	if (nodeInput(path, n, t, s)) return s->angle;
+	if (fluid(path, key)) return findFluidParam(key)->socket.angle;
+	if (const SphereParamDef* sp = sphereParamOf(path)) return sp->socket.angle;
+	const Emitter* e = emitter(path, key);
+	const EmitterParamDef* p = e ? findEmitterParam(key) : nullptr;
+	return p && p->socket.angle;
 }
 
 //--------------------------------------------------------------
